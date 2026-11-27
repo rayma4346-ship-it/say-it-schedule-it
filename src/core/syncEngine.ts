@@ -112,8 +112,13 @@ export class SyncEngine {
   // ---------- sign-in (device flow) ----------
 
   private async form(url: string, params: Record<string, string>): Promise<Record<string, unknown>> {
-    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(params).toString() });
-    const text = await res.text();
+    let status: number, text: string;
+    if (platform.postForm) ({ status, text } = await platform.postForm(url, params));
+    else {
+      const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(params).toString() });
+      ({ status, text } = { status: res.status, text: await res.text() });
+    }
+    const res = { ok: status >= 200 && status < 300, status };
     let json: Record<string, unknown> = {};
     try {
       json = JSON.parse(text);
@@ -163,7 +168,9 @@ export class SyncEngine {
       }
       if (!ticket.cancelled) this.set({ state: 'off', userCode: null, verificationUrl: null, error: 'The code expired. Click Connect to get a new one.' });
     } catch (err) {
-      this.set({ state: 'error', userCode: null, verificationUrl: null, error: describe(err) });
+      // The client ID isn't secret; showing its start helps tell which client the app is using.
+      const which = err instanceof HttpError && /invalid_client/.test(err.body) ? ` [client ID used: ${g.clientId.slice(0, 12)}…, ${g.clientId.length} chars]` : '';
+      this.set({ state: 'error', userCode: null, verificationUrl: null, error: describe(err) + which });
     } finally {
       if (this.connectAbort === ticket) this.connectAbort = null;
     }

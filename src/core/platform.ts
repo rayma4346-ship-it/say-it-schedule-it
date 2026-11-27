@@ -9,6 +9,8 @@ export const platform = {
   browserClient: false,
   /** Test builds only: point Claude calls at a local mock server. */
   anthropicBaseURL: undefined as string | undefined,
+  /** Phone only: send a form POST through the native HTTP plugin directly (body as key/value pairs). */
+  postForm: undefined as ((url: string, params: Record<string, string>) => Promise<{ status: number; text: string }>) | undefined,
 };
 
 export function configurePlatform(p: Partial<typeof platform>): void {
