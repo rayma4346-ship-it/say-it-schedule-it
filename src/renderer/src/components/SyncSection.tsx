@@ -26,7 +26,7 @@ export function SyncSection({ settings }: { settings: PublicSettings }) {
     <section className="grid gap-2">
       <h3 className="font-semibold">{phone ? '💻 Sync with your computer' : '📱 Sync with your phone'}</h3>
       <p className="text-slate-600 dark:text-slate-300">
-        Keeps events, deadlines and grades the same on your {phone ? 'computer' : 'phone'} and here, through an encrypted file in your own Google Drive (hidden, only this app can read it). Changes show up within a couple of minutes.
+        Keeps events, deadlines and grades the same on your {phone ? 'computer' : 'phone'} and here, through an encrypted file in your own Google Drive (only this app can read it; it's called say-it-schedule-it.sync — don't delete it). Changes show up within a couple of minutes.
       </p>
 
       {!settings.googleConfigured || st === 'not-configured' ? (

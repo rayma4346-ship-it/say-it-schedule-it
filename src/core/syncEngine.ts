@@ -4,11 +4,11 @@ import type { GradeStore } from './gradeStore';
 import { platform } from './platform';
 
 /**
- * Keeps this device and your other devices in sync through ONE encrypted file in the
- * private "app data" folder of your own Google Drive (invisible in Drive, only this app can read it).
+ * Keeps this device and your other devices in sync through ONE encrypted file in your own
+ * Google Drive ("say-it-schedule-it.sync" in My Drive). The app can only see files it created.
  *
  * Sign-in uses Google's device flow: the app shows a short code, you enter it at google.com/device.
- * Scope: drive.appdata (Google classes it as non-sensitive and allows it for this flow).
+ * Scope: drive.file (non-sensitive). Google refuses drive.appdata for the device flow ("Invalid device flow scope").
  */
 
 export type SyncState = 'off' | 'connecting' | 'needs-password' | 'wrong-password' | 'syncing' | 'ok' | 'offline' | 'error' | 'not-configured';
@@ -46,7 +46,7 @@ const GOOGLE = {
   upload: 'https://www.googleapis.com/upload/drive/v3/files',
   about: 'https://www.googleapis.com/drive/v3/about',
 };
-const SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+const SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const FILE_NAME = 'say-it-schedule-it.sync';
 const PERIOD_MS = 2 * 60_000;
 const DEBOUNCE_MS = 4_000;
@@ -264,8 +264,8 @@ export class SyncEngine {
   }
 
   private async findFile(): Promise<{ id: string; headRevisionId: string } | null> {
-    const q = encodeURIComponent(`name = '${FILE_NAME}'`);
-    const r = (await this.api(`${this.url.files}?spaces=appDataFolder&q=${q}&fields=files(id,headRevisionId,modifiedTime)&orderBy=modifiedTime desc`)) as { files?: { id: string; headRevisionId: string }[] };
+    const q = encodeURIComponent(`name = '${FILE_NAME}' and trashed = false`);
+    const r = (await this.api(`${this.url.files}?spaces=drive&q=${q}&fields=files(id,headRevisionId,modifiedTime)&orderBy=modifiedTime desc`)) as { files?: { id: string; headRevisionId: string }[] };
     return r.files?.[0] ?? null;
   }
 
@@ -296,7 +296,7 @@ export class SyncEngine {
           } else {
             const boundary = `sayit${Math.random().toString(36).slice(2)}`;
             const multipart =
-              `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name: FILE_NAME, parents: ['appDataFolder'] })}\r\n` +
+              `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name: FILE_NAME, description: 'Encrypted sync data for Say It, Schedule It. Deleting it stops sync until the app creates a new one.' })}\r\n` +
               `--${boundary}\r\nContent-Type: application/octet-stream\r\n\r\n${body}\r\n--${boundary}--`;
             await this.api(`${this.url.upload}?uploadType=multipart`, { method: 'POST', headers: { 'Content-Type': `multipart/related; boundary=${boundary}` }, body: multipart });
           }

@@ -46,7 +46,7 @@ There's an Android version with the same features: typing or snapping a photo of
 New versions install over the old one and keep your data, because every build is signed with the same key (`android/signing/`, committed to your **private** repository. Don't make the repository public.)
 
 ### Sync between PC and phone (Google Drive)
-Both apps keep **one encrypted file** in the hidden *app data* folder of your own Google Drive. It isn't visible in Drive, and only this app can access it. Everything is encrypted with a **sync password** you choose (AES-256), so Google can't read your calendar or grades. Changes merge item by item:
+Both apps keep **one encrypted file**, `say-it-schedule-it.sync`, in your own Google Drive (My Drive). The app can only see files it created itself, not the rest of your Drive (Google doesn't allow the hidden app-data folder with this phone-friendly sign-in). Don't delete or rename the file. Everything is encrypted with a **sync password** you choose (AES-256), so Google can't read your calendar or grades. Changes merge item by item:
 - the newest edit wins
 - additions on both devices are kept
 - a deletion is remembered so the other device doesn't bring the item back

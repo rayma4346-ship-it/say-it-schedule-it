@@ -27,7 +27,7 @@ function fakeGoogle() {
     if ((init.headers as Record<string, string>)?.Authorization !== 'Bearer acc') return json({ error: 'unauthorized' }, 401);
     if (url.pathname === '/drive/v3/about') return json({ user: { emailAddress: 'student@example.com' } });
     if (url.pathname === '/drive/v3/files' && method === 'GET') {
-      expect(url.searchParams.get('spaces')).toBe('appDataFolder');
+      expect(url.searchParams.get('spaces')).toBe('drive');
       return json({ files: [...files].map(([id, f]) => ({ id, headRevisionId: String(f.rev) })) });
     }
     const m = /^\/drive\/v3\/files\/(\w+)$/.exec(url.pathname);
@@ -36,7 +36,7 @@ function fakeGoogle() {
       const boundary = /boundary=(\S+)/.exec((init.headers as Record<string, string>)['Content-Type'])![1];
       const parts = body.split(`--${boundary}`);
       const meta = JSON.parse(parts[1].split('\r\n\r\n')[1]);
-      expect(meta.parents).toEqual(['appDataFolder']);
+      expect(meta.parents).toBeUndefined();
       const id = `f${nextId++}`;
       files.set(id, { name: meta.name, body: parts[2].split('\r\n\r\n')[1].replace(/\r\n$/, ''), rev: 1 });
       return json({ id });
