@@ -20,8 +20,7 @@ function preflight(apiKey: string | null): Fail | null {
 }
 
 /**
- * Read a syllabus with the stronger model (weights matter, and it's one call per course).
- * Uses server-side fallback so a rare safety decline is retried on another model.
+ * Read a syllabus (one call per course). Weights matter, so effort is medium and everything is reviewed by you before saving.
  */
 export async function importSyllabus(files: Attachment[], text: string, apiKey: string | null, courses: Course[], now: Date, tz: string): Promise<({ ok: true } & SyllabusImport) | Fail> {
   const bad = preflight(apiKey);
@@ -30,8 +29,6 @@ export async function importSyllabus(files: Attachment[], text: string, apiKey: 
     const res = await client(apiKey!).beta.messages.parse({
       model: CHAT_MODEL,
       max_tokens: 16000,
-      betas: ['server-side-fallback-2026-07-01'],
-      fallbacks: 'default',
       system: SYLLABUS_INSTRUCTIONS,
       messages: [{ role: 'user', content: [...(attachmentBlocks(files) as Anthropic.Beta.BetaContentBlockParam[]), { type: 'text', text: buildSyllabusUserMessage(text, now, tz, files.length) }] }],
       output_config: { effort: 'medium', format: betaZodOutputFormat(AiSyllabusSchema) },

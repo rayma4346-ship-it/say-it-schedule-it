@@ -45,7 +45,7 @@ export function buildUserMessage(text: string, now: Date, tz: string, attachment
   return `${buildDateContext(now, tz)}${files}\n\n<user_text>\n${body}\n</user_text>`;
 }
 
-/** System prompt for the planning conversation (Sonnet). The rubric is appended so suggested priorities match. */
+/** System prompt for the planning conversation. The rubric is appended so suggested priorities match. */
 export function buildChatSystemPrompt(rubric: string, now: Date, tz: string): string {
   const cleaned = rubric.replace(/<!--[\s\S]*?-->/g, '').trim();
   return `You are the planning assistant inside "Say It, Schedule It", a personal calendar app (often used by students).

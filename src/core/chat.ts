@@ -84,8 +84,6 @@ export class ChatSession {
           {
             model: CHAT_MODEL,
             max_tokens: 64000,
-            betas: ['server-side-fallback-2026-07-01'],
-            fallbacks: 'default',
             output_config: { effort: 'medium' },
             cache_control: { type: 'ephemeral' },
             system: this.system,
