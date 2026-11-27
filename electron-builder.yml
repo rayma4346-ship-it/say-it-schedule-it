@@ -1,0 +1,50 @@
+appId: com.sayitscheduleit.app   # must match APP_ID in src/main/config.ts
+productName: Say It, Schedule It
+executableName: SayItScheduleIt
+copyright: Copyright © 2026
+directories:
+  output: release/${version}
+  buildResources: build
+files:
+  - out/**/*
+  - package.json
+  - '!**/*.map'
+extraResources:
+  - from: resources/icons
+    to: icons
+  - from: prompts
+    to: prompts
+asar: true
+publish: null   # no auto-update feed in v1
+
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  icon: build/icon.ico
+  artifactName: SayItScheduleIt-Setup-${version}.${ext}
+
+nsis:
+  oneClick: false                         # show the installer wizard
+  perMachine: false                       # per-user install, no admin prompt
+  allowToChangeInstallationDirectory: true
+  createStartMenuShortcut: true
+  createDesktopShortcut: false            # offered as a checkbox on the finish page instead (build/installer.nsh)
+  include: build/installer.nsh
+  shortcutName: Say It, Schedule It
+  uninstallDisplayName: Say It, Schedule It
+  runAfterFinish: true
+  deleteAppDataOnUninstall: false         # keep your events if you uninstall/reinstall
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+
+mac:
+  target: [dmg]
+  category: public.app-category.productivity
+  icon: build/icon.png
+
+linux:
+  target: [AppImage, deb]
+  category: Office
+  icon: build/icon.png
+  maintainer: say-it-schedule-it

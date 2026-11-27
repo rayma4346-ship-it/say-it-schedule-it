@@ -1,0 +1,84 @@
+# Builds the Windows installer and the Android app on every push to main,
+# and publishes both to the "latest" release (one stable download link for each).
+name: Build apps
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  # Google sign-in for Drive sync (Settings → Secrets and variables → Actions). Optional:
+  # without them the apps still work, and you can paste a client in Settings instead.
+  GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+  GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  windows:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run dist
+      - name: Rename installer
+        shell: bash
+        run: mv release/*/SayItScheduleIt-Setup-*.exe SayItScheduleIt-Setup.exe
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: SayItScheduleIt-Setup.exe, retention-days: 7 }
+
+  android:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - name: Android SDK 36
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" > /dev/null
+      - run: npm ci
+      - run: npm run build:mobile
+      - run: npx cap sync android
+      - name: Build signed APK
+        working-directory: android
+        run: chmod +x gradlew && ./gradlew --no-daemon assembleRelease
+      - run: mv android/app/build/outputs/apk/release/app-release.apk SayItScheduleIt.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: android, path: SayItScheduleIt.apk, retention-days: 7 }
+
+  release:
+    needs: [windows, android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: dist }
+      - name: Publish to the "latest" release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest dist/windows/SayItScheduleIt-Setup.exe dist/android/SayItScheduleIt.apk \
+            --title "Say It, Schedule It $VERSION" --latest \
+            --notes "Version $VERSION (build ${{ github.run_number }}).
+
+          **Windows:** download SayItScheduleIt-Setup.exe and run it (More info → Run anyway).
+          **Android:** open this page on your phone, tap SayItScheduleIt.apk, then Install (allow installs from your browser once)."

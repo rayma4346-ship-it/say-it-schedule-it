@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Say It, Schedule It</string>
+    <string name="title_activity_main">Say It, Schedule It</string>
+    <string name="package_name">com.sayitscheduleit.app</string>
+    <string name="custom_url_scheme">com.sayitscheduleit.app</string>
+</resources>
