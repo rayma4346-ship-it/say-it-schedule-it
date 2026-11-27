@@ -320,15 +320,32 @@ export class SyncEngine {
   }
 }
 
+/** Google's own error code and description, e.g. "unauthorized_client: Invalid client type." */
+function googleSaid(body: string): string {
+  try {
+    const j = JSON.parse(body) as { error?: string | { message?: string; status?: string }; error_description?: string };
+    if (typeof j.error === 'string') return [j.error, j.error_description].filter(Boolean).join(': ');
+    if (j.error && typeof j.error === 'object') return [j.error.status, j.error.message].filter(Boolean).join(': ');
+  } catch {
+    /* not JSON */
+  }
+  return body.slice(0, 160);
+}
+
 function describe(err: unknown): string {
-  if (err instanceof HttpError) {
+  if (err instanceof HttpError) return `${describeKnown(err)} (Google said: ${googleSaid(err.body)})`;
+  return err instanceof Error ? err.message : String(err);
+}
+
+function describeKnown(err: HttpError): string {
+  {
     if (/invalid_client/.test(err.body)) return 'The Google client ID or secret is wrong (see the setup steps).';
     if (err.status === 401 || err.status === 403) {
       if (/accessNotConfigured|SERVICE_DISABLED|has not been used/i.test(err.body)) return 'The Google Drive API is not enabled in your Google Cloud project (see the setup steps).';
       return 'Google refused access. Try Disconnect, then Connect again.';
     }
-    if (/invalid_scope|restricted_client|unauthorized_client/.test(err.body)) return 'This Google client can\'t use this sign-in method. Make sure it was created as "TVs and Limited Input devices".';
-    return `${err.message}: ${err.body.slice(0, 200)}`;
+    if (/invalid_scope/.test(err.body)) return 'Google refused the Drive permission this app asks for.';
+    if (/restricted_client|unauthorized_client/.test(err.body)) return 'This Google client can\'t use this sign-in method. Make sure it was created as "TVs and Limited Input devices".';
+    return err.message;
   }
-  return err instanceof Error ? err.message : String(err);
 }

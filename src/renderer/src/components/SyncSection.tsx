@@ -120,14 +120,14 @@ export function SyncSection({ settings }: { settings: PublicSettings }) {
         </div>
       )}
 
-      {(!phone || !settings.googleBuiltIn) && (
+      {(
         <div>
           <button type="button" className="link text-xs" onClick={() => setShowAdvanced((s) => !s)}>
             {showAdvanced ? '▾' : '▸'} Google client {settings.googleBuiltIn ? '(built into this copy)' : ''}
           </button>
           {showAdvanced && (
             <div className="mt-2 grid gap-2">
-              <p className="text-xs text-slate-500">Only needed if this copy of the app doesn't have one built in. Create an OAuth client of type "TVs and Limited Input devices" in your Google Cloud project, then paste its ID and secret.</p>
+              <p className="text-xs text-slate-500">Only needed if this copy doesn't have one built in, or the built-in one doesn't work (a client saved here is used instead). Create an OAuth client of type "TVs and Limited Input devices" in your Google Cloud project, then paste its ID and secret.</p>
               <input className="input" placeholder="Client ID (….apps.googleusercontent.com)" value={clientId} onChange={(e) => setClientId(e.target.value)} spellCheck={false} />
               <input className="input" placeholder="Client secret" value={clientSecret} onChange={(e) => setClientSecret(e.target.value)} spellCheck={false} />
               <div>
