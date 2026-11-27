@@ -142,3 +142,34 @@ describe('SyncEngine with a fake Google Drive', () => {
     expect(d.last().error).toMatch(/client ID or secret/);
   });
 });
+
+describe('sign-in address fallback', () => {
+  it('uses the older Google address when the main one cannot be reached', async () => {
+    const seen: string[] = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const u = String(input);
+      seen.push(u);
+      if (u.startsWith('https://oauth2.googleapis.com')) throw new TypeError('Unable to resolve host');
+      return new Response(JSON.stringify({ device_code: 'd', user_code: 'U', verification_url: 'https://www.google.com/device', expires_in: 1, interval: 0 }), { status: 200 });
+    }) as typeof fetch;
+    try {
+      const statuses: string[] = [];
+      const eng = new SyncEngine({
+        events: { exportSync: () => ({ events: [], tombstones: {}, dismissed: [] }), importSync: () => undefined } as never,
+        grades: { exportSync: () => ({ courses: [], tombstones: {} }), importSync: () => undefined } as never,
+        secrets: { get: async () => null, set: async () => undefined },
+        google: () => ({ clientId: 'id', clientSecret: 's' }),
+        onStatus: (st) => statuses.push(st.state),
+      });
+      const p = eng.connect();
+      await new Promise((r) => setTimeout(r, 20));
+      eng.cancelConnect();
+      await p.catch(() => undefined);
+      expect(seen[0]).toBe('https://oauth2.googleapis.com/device/code');
+      expect(seen[1]).toBe('https://accounts.google.com/o/oauth2/device/code');
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+});

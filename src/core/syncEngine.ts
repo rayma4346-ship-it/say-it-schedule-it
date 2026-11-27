@@ -46,6 +46,14 @@ const GOOGLE = {
   upload: 'https://www.googleapis.com/upload/drive/v3/files',
   about: 'https://www.googleapis.com/drive/v3/about',
 };
+/**
+ * Google's older addresses for the same sign-in steps. Used when the main one can't be reached
+ * (some phones/networks block oauth2.googleapis.com but allow these).
+ */
+const FALLBACK: Record<string, string> = {
+  [GOOGLE.deviceCode]: 'https://accounts.google.com/o/oauth2/device/code',
+  [GOOGLE.token]: 'https://www.googleapis.com/oauth2/v4/token',
+};
 const SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const FILE_NAME = 'say-it-schedule-it.sync';
 const PERIOD_MS = 2 * 60_000;
@@ -112,6 +120,17 @@ export class SyncEngine {
   // ---------- sign-in (device flow) ----------
 
   private async form(url: string, params: Record<string, string>): Promise<Record<string, unknown>> {
+    try {
+      return await this.formOnce(url, params);
+    } catch (err) {
+      const alt = FALLBACK[url];
+      // Only on a network failure (no reply at all), never on an answer from Google.
+      if (!alt || err instanceof HttpError) throw err;
+      return this.formOnce(alt, params);
+    }
+  }
+
+  private async formOnce(url: string, params: Record<string, string>): Promise<Record<string, unknown>> {
     let status: number, text: string;
     if (platform.postForm) ({ status, text } = await platform.postForm(url, params));
     else {

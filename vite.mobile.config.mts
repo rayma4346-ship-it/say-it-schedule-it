@@ -14,7 +14,7 @@ function mobileCsp(): Plugin {
     "font-src 'self' data:",
     // The phone talks to Claude and Google Drive itself (with your key / your Google sign-in).
     // 'self' is required: Capacitor's native HTTP sends fetch() through https://localhost/_capacitor_http_interceptor_?u=...
-    `connect-src 'self' https://api.anthropic.com https://oauth2.googleapis.com https://www.googleapis.com${process.env.VITE_TEST_HOOKS === '1' ? ' http://127.0.0.1:8787' : ''}`,
+    `connect-src 'self' https://api.anthropic.com https://oauth2.googleapis.com https://www.googleapis.com https://accounts.google.com${process.env.VITE_TEST_HOOKS === '1' ? ' http://127.0.0.1:8787' : ''}`,
     "base-uri 'none'",
     "form-action 'none'",
     "object-src 'none'",
