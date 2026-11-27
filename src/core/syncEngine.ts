@@ -77,6 +77,7 @@ export class SyncEngine {
   private queued: Promise<void> | null = null;
   private applying = false;
   private connectAbort: { cancelled: boolean } | null = null;
+  private wakePoll: (() => void) | null = null;
   private url: typeof GOOGLE;
 
   constructor(private deps: SyncHostDeps) {
@@ -163,14 +164,23 @@ export class SyncEngine {
       const expires = Date.now() + Number(dc.expires_in ?? 1800) * 1000;
       this.set({ state: 'connecting', error: null, userCode: String(dc.user_code), verificationUrl: String(dc.verification_url ?? 'https://www.google.com/device') });
       while (!ticket.cancelled && Date.now() < expires) {
-        await new Promise((r) => setTimeout(r, interval));
+        // Wait, but wake early when the app comes back to the foreground (see resumed()).
+        await new Promise<void>((r) => {
+          const t = setTimeout(r, interval);
+          this.wakePoll = () => {
+            clearTimeout(t);
+            r();
+          };
+        });
+        this.wakePoll = null;
         if (ticket.cancelled) return;
         try {
           const tok = await this.form(this.url.token, { client_id: g.clientId, client_secret: g.clientSecret, device_code: deviceCode, grant_type: 'urn:ietf:params:oauth:grant-type:device_code' });
           await this.deps.secrets.set('googleRefreshToken', String(tok.refresh_token));
           this.access = { token: String(tok.access_token), expires: Date.now() + (Number(tok.expires_in ?? 3600) - 60) * 1000 };
           this.set({ userCode: null, verificationUrl: null });
-          await this.fetchAccount();
+          // Signed in. Looking up the account name is cosmetic; a hiccup here must not undo the sign-in.
+          await this.fetchAccount().catch(() => undefined);
           if (!this.timer) await this.start();
           else void this.syncNow();
           return;
@@ -181,6 +191,9 @@ export class SyncEngine {
             interval += 5000;
             continue;
           }
+          // No reply at all (e.g. Android cuts off network while the app is in the background
+          // and you're entering the code in the browser): keep waiting and try again.
+          if (!(err instanceof HttpError)) continue;
           if (code === 'access_denied') return this.set({ state: 'off', userCode: null, verificationUrl: null, error: 'Google sign-in was declined.' });
           throw err;
         }
@@ -195,8 +208,14 @@ export class SyncEngine {
     }
   }
 
+  /** The app came back to the foreground: check right away whether the code was approved. */
+  resumed(): void {
+    this.wakePoll?.();
+  }
+
   cancelConnect(): void {
     if (this.connectAbort) this.connectAbort.cancelled = true;
+    this.wakePoll?.();
     if (this.status.state === 'connecting') this.set({ state: 'off', userCode: null, verificationUrl: null });
   }
 
@@ -296,6 +315,7 @@ export class SyncEngine {
   }
 
   private async syncOnce(): Promise<void> {
+    if (this.connectAbort) return; // signing in: don't touch the status (it's showing the code)
     if (!(await this.deps.secrets.get('googleRefreshToken'))) return this.set({ state: 'off' });
     const password = await this.deps.secrets.get('syncPassword');
     if (!password) return this.set({ state: 'needs-password' });

@@ -173,3 +173,42 @@ describe('sign-in address fallback', () => {
     }
   });
 });
+
+describe('sign-in while the app is in the background', () => {
+  it('keeps waiting through network failures, and a resume does not hide the code', async () => {
+    let tokenCalls = 0;
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const u = String(input);
+      if (u.includes('/device/code')) return new Response(JSON.stringify({ device_code: 'd', user_code: 'CODE-1', verification_url: 'https://www.google.com/device', expires_in: 60, interval: 0 }), { status: 200 });
+      if (u.includes('/token')) {
+        tokenCalls++;
+        throw new TypeError('Unable to resolve host "oauth2.googleapis.com"'); // backgrounded: no network
+      }
+      throw new TypeError('offline');
+    }) as typeof fetch;
+    try {
+      const states: SyncStatus[] = [];
+      const eng = new SyncEngine({
+        events: new EventStore(null, () => undefined),
+        grades: new GradeStore(null, () => undefined),
+        secrets: { get: async () => null, set: async () => undefined },
+        google: () => ({ clientId: 'id', clientSecret: 's' }),
+        onStatus: (st) => states.push({ ...st }),
+      });
+      const p = eng.connect();
+      await new Promise((r) => setTimeout(r, 30));
+      eng.resumed();
+      await eng.syncNow();
+      await new Promise((r) => setTimeout(r, 10));
+      const last = states[states.length - 1];
+      expect(tokenCalls).toBeGreaterThan(1);
+      expect(last.state).toBe('connecting');
+      expect(last.userCode).toBe('CODE-1');
+      eng.cancelConnect();
+      await p;
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+});

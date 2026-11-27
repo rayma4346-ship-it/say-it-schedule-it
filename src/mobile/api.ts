@@ -76,6 +76,7 @@ export async function createMobileApi(): Promise<Api> {
   reschedule();
   void CapApp.addListener('appStateChange', ({ isActive }) => {
     if (isActive) {
+      sync.resumed();
       void sync.syncNow();
       reschedule();
     }
