@@ -49,8 +49,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
-      - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: 21 }
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 21, cache: gradle }
       - name: Android SDK 36
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" > /dev/null
       - run: npm ci
@@ -58,7 +58,11 @@ jobs:
       - run: npx cap sync android
       - name: Build signed APK
         working-directory: android
-        run: chmod +x gradlew && ./gradlew --no-daemon assembleRelease
+        # Retries ride out temporary download rate limits; finished downloads are reused.
+        run: |
+          chmod +x gradlew
+          for i in 1 2 3; do ./gradlew --no-daemon assembleRelease && exit 0; echo "Attempt $i failed, retrying in $((i*30))s"; sleep $((i*30)); done
+          exit 1
       - run: mv android/app/build/outputs/apk/release/app-release.apk SayItScheduleIt.apk
       - uses: actions/upload-artifact@v4
         with: { name: android, path: SayItScheduleIt.apk, retention-days: 7 }
