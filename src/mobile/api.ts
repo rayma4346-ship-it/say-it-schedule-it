@@ -14,6 +14,7 @@ import { expandAll } from '../shared/recurrence';
 import { DEFAULT_SETTINGS, type ChatEvent, type PublicSettings, type Settings } from '../shared/types';
 import defaultRubric from '../../prompts/priority-rubric.md?raw';
 import { readJsonFile, scheduleReminders, secureStore, writeFile } from './host';
+import { takeWidgetAction, updateWidget } from './widget';
 
 const tz = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 const notOnPhone = (what: string) => ({ ok: false as const, error: `${what} is set up in the computer app; its items reach your phone through sync.` });
@@ -74,11 +75,27 @@ export async function createMobileApi(): Promise<Api> {
   };
   store.onChange(reschedule);
   reschedule();
+
+  // Home screen widget: keep its snapshot fresh, and act on the tap that opened the app.
+  const refreshWidget = () => void updateWidget(store.list()).catch((e) => console.error('widget', e));
+  store.onChange(refreshWidget);
+  refreshWidget();
+  const handleWidgetTap = async () => {
+    const tap = await takeWidgetAction();
+    if (tap.action === 'add') window.dispatchEvent(new Event('sisi:focus-input'));
+    if (tap.action === 'open' && tap.eventId && tap.start) {
+      const p = { eventId: tap.eventId, start: tap.start };
+      listeners.focus.forEach((f) => f(p));
+    }
+  };
+
   void CapApp.addListener('appStateChange', ({ isActive }) => {
     if (isActive) {
       sync.resumed();
       void sync.syncNow();
       reschedule();
+      refreshWidget();
+      void handleWidgetTap();
     }
   }).catch(() => undefined);
 
@@ -135,7 +152,12 @@ export async function createMobileApi(): Promise<Api> {
     parseGrades: (text, files) => parseGrades(text, files, apiKey, grades.list()),
     onGradesChanged: (cb) => grades.onChange(cb),
     onEventsChanged: (cb) => store.onChange(cb),
-    onFocusEvent: (cb) => on(listeners.focus, cb),
+    onFocusEvent: (cb) => {
+      const off = on(listeners.focus, cb);
+      // Cold start from a widget tap: the UI is ready once it listens for focus requests.
+      setTimeout(() => void handleWidgetTap(), 300);
+      return off;
+    },
 
     exportIcs: async () => notOnPhone('Calendar files'),
     importIcs: async () => notOnPhone('Calendar files'),

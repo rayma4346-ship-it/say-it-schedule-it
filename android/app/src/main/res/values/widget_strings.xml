@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_title">Upcoming</string>
+    <string name="widget_add">Add with Say It, Schedule It</string>
+    <string name="widget_empty">Nothing coming up. Tap + to add something.</string>
+    <string name="widget_description">Your next events and deadlines, with a quick add button</string>
+</resources>

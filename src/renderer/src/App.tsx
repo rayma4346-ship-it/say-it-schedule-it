@@ -142,7 +142,13 @@ export function App() {
       }
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    // The phone's Home screen widget "+" opens the app with the text box ready.
+    const onWidgetAdd = () => inputRef.current?.focus();
+    window.addEventListener('sisi:focus-input', onWidgetAdd);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('sisi:focus-input', onWidgetAdd);
+    };
   }, [undo, dialog]);
 
   useEffect(() => {
