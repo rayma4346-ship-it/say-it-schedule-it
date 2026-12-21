@@ -6,54 +6,68 @@ Type a plain-English sentence and get prioritized events on a calendar.
 
 Claude pulls out each event or task, with its date, time, location, recurrence and a **High / Medium / Low** priority plus a one-line reason. Everything appears in a review panel first: you can edit, delete or approve each item. Nothing is saved until you approve it.
 
-It's a local-first desktop app (Windows first; macOS and Linux builds also work). It has no server and no account, and your events never leave your computer. The only thing sent anywhere is the text you type, which goes to the Claude API for parsing.
+It's a local-first desktop app (Windows first; macOS and Linux builds also work). It has no server and no account. What you type or attach, and your calendar when you ask the assistant about it, goes to the Claude API. If you turn on sync, an encrypted copy goes to your own Google Drive.
 
 ---
 
 ## Features
 
-- **Events vs deadlines.** Everything is either a 📅 **event** (something you attend: classes, exams, meetings) or a ⏰ **deadline** (something due: assignments, submissions, to-dos). The AI classifies each item, and you can switch it in the review panel or the edit dialog. Deadlines have a *done* checkbox and an optional course. Brightspace and Notion items come in as deadlines.
-- **Tabs.** 📅 **Calendar** shows events; turn on the *⏰ Deadlines* chip to overlay due dates. ⏰ **Deadlines** is a to-do style list (Overdue / Today / Tomorrow / Next 7 days / Later / Done) with a course filter and countdowns. The **Upcoming** sidebar shows both kinds.
-- **🎓 Grades.** **📄 Import syllabus** reads a syllabus PDF or screenshot with Claude: grade weights, dropped-lowest rules, how many of each item, the letter scale, and dated assessments (which you can add to your calendar in one click). Then tell it your grades in plain English ("got 42/50 on quiz 3 in BIOL 201") or paste a gradebook screenshot. Everything is shown for review before it's saved. Each course shows your current weighted average and letter grade, how much of the course is graded, and the average you need on the rest to hit your target. You can also add, edit or delete grades and weights by hand.
-- **Images and PDFs.** Paste a screenshot (Ctrl+V), drag a file onto the text box, or click 📎. Syllabi, Brightspace/Notion screenshots and photos of a planner all work. Big phone photos are shrunk automatically. iPhone HEIC photos aren't supported, so screenshot them instead.
-- **Plan with AI.** The **💬 Plan with AI** tab beside Upcoming is a conversation with Claude, which can look at your calendar and your grades. Ask things like "plan study sessions for my next exam" or "am I overloaded next week?". Anything it wants to add, move or delete appears as a card with **Apply** / **Dismiss**; applying is one undoable step. The chat is kept until you click *New chat* or restart the app.
-- **Connected calendars (Brightspace, Canvas, Google, Outlook, Notion).** In **Settings → Connected calendars**, paste a calendar subscription link (Brightspace: *Calendar → Subscribe*) or connect a Notion database. New due dates are added automatically when the app starts and every hour, get AI priorities, and you get a notification listing them. If you edit a synced item, your version is kept; if you delete one, it won't come back. Notion items marked Done/Complete are skipped.
-- **One text box.** Press Enter to parse; Shift+Enter adds a new line. One input can hold several events. If it holds none, the app tells you so and doesn't invent one.
-- **Confirmation panel.** Edit any field (title, date, times, all-day, repeat, location, notes, priority), remove items, or *Approve all*. Anything the AI guessed or found ambiguous gets a yellow **⚠ check this** badge. Defaults the app filled in (e.g. "assumed 1 hour") are shown as grey notes.
-- **Priorities.** Each priority has a color, an icon (▲ High, ◆ Medium, ▽ Low) and a text label, so it reads without color. The reason shows as a caption or tooltip. Click a badge to cycle the priority, or use the dropdown. A manual change is marked **user-set**, and the AI never overwrites it. If you write "high priority: …", "low priority", "priority: medium" or "p1" in your text, that wins over the AI's judgment.
-- **Calendar.** Month, week and day views (FullCalendar). Click an event to edit it, drag or resize to reschedule, or select an empty slot to create an event. Filter by priority with the chips above the calendar.
-- **Upcoming.** A 7-day agenda with High items pinned to the top of each day (or sorted by priority). Click a badge there to change the priority. *Re-assess priorities with AI* updates AI-set priorities for the next 30 days as time pressure changes; user-set priorities are left alone.
-- **Conflict warnings.** These show in the review panel and the agenda, e.g. "High 'Biochem midterm' overlaps Low 'Gym' (Thu Dec 3, 7:30 PM) – suggest moving 'Gym'". Exact duplicates are called out as duplicates.
-- **Undo** (Ctrl+Z or the header button) for the last add, priority change, edit, move, delete or import. It keeps a history, not just one step.
-- **.ics export and import** (*Calendar file ▾*). Priority maps to iCalendar `PRIORITY` (High = 1, Medium = 5, Low = 9) and is also written into the description.
-- **Tray, quick add and reminders.** Closing the window keeps the app in the system tray. **Ctrl+Shift+Space** (configurable) opens a small quick-add window from anywhere. Desktop notifications fire even while the window is closed, with lead times set per priority (default: High 1 day and 1 hour before, Medium 1 hour, Low none).
-- Launch at login (off by default), single-instance lock, remembered window size and position, and light/dark mode that follows the system.
-- Works offline for everything except AI parsing. If parsing fails, you get a clear error, your text stays in the box, and you can **Add manually**.
+- **Today.** The app opens on one list: anything overdue, today's classes and what's due, then the next week, then big things coming up. Type into the box at the top to add something.
+- **Say it.** Type a sentence, paste a screenshot, or attach a photo or PDF. One message can hold several items. You check everything before it's saved, and anything the AI guessed is pointed out.
+- **Events and deadlines.** Events are things you attend and have a coloured bar. Deadlines are things you finish and have a circle to tick off. Repeating deadlines are ticked off one at a time.
+- **One colour per course**, the same everywhere and on all your devices. Pick your own in *Grades → course → Edit*. Only high priority gets a mark (a small red flag).
+- **Calendar.** Month, week and day. Drag to move, drag out an empty slot to create, and hide deadlines or courses with the filter button.
+- **Deadlines.** Overdue, today, tomorrow, this week, later. Filter by course.
+- **Grades.** Import a syllabus (weights, letter scale, due dates), then tell it your grades in plain English or with a screenshot. **What if…** shows your average for guessed grades, without saving anything.
+- **Grade weight on due dates.** A deadline or exam that matches a part of the syllabus shows what it's worth, such as "BIOL 2290 · 25%". If the match is wrong, change *Counts toward* on the item.
+- **Assistant.** Ask about your week. **Plan study time** on a deadline or exam asks it to suggest study blocks in your free time. Nothing changes until you approve.
+- **Research.** The researchers you're emailing: who has a draft, who was emailed, who replied, and who needs a follow-up (after 14 days). See [Research and Claude Duet](#research-and-claude-duet).
+- **Connected calendars.** Brightspace, Canvas, Google, Outlook and Notion due dates are added automatically every hour. Your edits to them are kept.
+- **Undo** from the message at the bottom, or Ctrl+Z.
+- **Tray, quick add and reminders** on the computer: Ctrl+Shift+Space adds something from anywhere, and reminders appear while the window is closed.
+- **Calendar files.** Import and export .ics in *Settings → General*.
+- Light and dark follow your system. Everything except the AI works offline.
+
+## Research and Claude Duet
+
+The app can't look inside Duet. Instead, Duet keeps a tracker, and the app reads that tracker every 15 minutes while the computer app is running. Sync then brings it to your phone.
+
+1. On the computer, open **Research** and click the link button.
+2. Choose the tracker:
+   - **Google Sheet:** paste its link. The sheet's sharing must be "Anyone with the link" (Viewer), so anyone who gets the link can read it.
+   - **Notion database:** stays private. Connect Notion first in *Settings → Calendars*, and share the database with the integration.
+3. Click **Copy the message for Duet** and paste it to Duet. It asks Duet to keep one row per researcher, with the columns the app reads.
+
+It's only automatic if Duet can edit the tracker you chose. If it can't, copy Duet's message into the box on the Research page (or share it to the app on your phone), and the app picks out the people and drafts.
+
+The app never sends email. **Open in Gmail** opens the draft in Gmail for you to check and send. The app only reads the tracker: changes you make in the app stay in the app, and win over the tracker until that row changes there again.
 
 ---
 
 ## Android app and syncing with your PC
 
-There's an Android version with the same features: typing or snapping a photo of a syllabus/whiteboard, the review panel, Calendar, Deadlines, Grades and the planner chat. It uses a phone layout with a bottom tab bar. Reminders are normal Android notifications; the app hands Android the next 14 days of reminders whenever anything changes.
+There's an Android version with the same features: typing or snapping a photo of a syllabus/whiteboard, the review panel, Calendar, Deadlines, Grades and the planner chat. It uses a phone layout with a bar at the bottom. **Share to the app:** share text, a screenshot or a PDF from any app and choose *Say It, Schedule It*. Tapping a reminder opens that item. Reminders are normal Android notifications; the app hands Android the next 14 days of reminders whenever anything changes.
 
-**Phone-only differences:** the global hotkey, tray and quick-add window are desktop features. Brightspace/Notion connections, the priority rubric and .ics files are managed in the PC app; their due dates reach the phone through sync.
+**Phone-only differences:** the global hotkey, tray and quick-add window are desktop features. Brightspace and Notion connections, the research tracker link and the priority file are managed in the PC app; what they bring in reaches the phone through sync.
 
 ### Install on Android
 1. On your phone, open the GitHub release page (**Releases → latest** in your repository; you need to be signed in to GitHub because the repository is private).
 2. Tap **SayItScheduleIt.apk**. When Android asks, allow your browser to install apps (Settings → *Install unknown apps*), then tap **Install**.
-3. Open the app, go to ⚙ Settings, and paste your Anthropic API key. It's stored in the Android Keystore.
+3. Open the app, open Settings, and paste your Anthropic API key. It's stored in the Android Keystore.
 
 New versions install over the old one and keep your data, because every build is signed with the same key (`android/signing/`, committed to your **private** repository. Don't make the repository public.)
 
 ### Sync between PC and phone (Google Drive)
-Both apps keep **one encrypted file**, `say-it-schedule-it.sync`, in your own Google Drive (My Drive). The app can only see files it created itself, not the rest of your Drive (Google doesn't allow the hidden app-data folder with this phone-friendly sign-in). Don't delete or rename the file. Everything is encrypted with a **sync password** you choose (AES-256), so Google can't read your calendar or grades. Changes merge item by item:
+Both apps keep **one encrypted file**, `say-it-schedule-it.sync`, in your own Google Drive (My Drive). The app can only see files it created itself, not the rest of your Drive (Google doesn't allow the hidden app-data folder with this phone-friendly sign-in). Don't delete or rename the file. Everything is encrypted with a **sync password** you choose (AES-256), so Google can't read your calendar, grades or research. Changes merge item by item:
 - the newest edit wins
 - additions on both devices are kept
 - a deletion is remembered so the other device doesn't bring the item back
 
 Syncing happens a few seconds after each change, every 2 minutes, and when the app opens.
 
-Connect: **Settings → Sync with your phone / computer → Connect Google Drive**. The app shows a code; go to google.com/device on any device, sign in, and enter it. Then choose a sync password, and use the same password on the other device. If you forget it, *Start over with a new password* replaces the Drive copy with the current device's data; the other device merges its data back in once you enter the new password there.
+Connect: **Settings → Sync → Connect Google Drive**. The app shows a code; go to google.com/device on any device, sign in, and enter it. Then choose a sync password, and use the same password on the other device. If you forget it, *Start over with a new password* replaces the Drive copy with the current device's data; the other device merges its data back in once you enter the new password there.
+
+If Google signs a device out, Today shows "Sync is paused" with a **Reconnect** button. Update both devices to the same version: versions before 2.0 don't know about Research.
 
 ### One-time Google setup (about 10 minutes, on your PC)
 Google requires the app to have its own "OAuth client". You create it in a free Google Cloud project that belongs to you:
@@ -100,7 +114,7 @@ For development you can skip the Settings screen by setting `ANTHROPIC_API_KEY` 
 ## Get and enter an Anthropic API key
 
 1. Go to **https://console.anthropic.com**, sign in, and open **Settings → API Keys**. Click **Create Key** and copy it (it starts with `sk-ant-`). AI parsing is billed to that account. The app uses a fast, inexpensive model (`claude-haiku-5-5`), so each parse costs a small fraction of a cent.
-2. Start the app. On first launch the **Settings** screen opens. You can also click **⚙ Settings** at any time.
+2. Start the app. Open **Settings → AI**.
 3. Paste the key and click **Save**. The app tests the key straight away.
 
 How the key is protected:
@@ -125,12 +139,12 @@ npm run dist
 Output:
 
 ```
-release/1.0.0/SayItScheduleIt-Setup-1.0.0.exe
+release/2.0.0/SayItScheduleIt-Setup-2.0.0.exe
 ```
 
 (The path is relative to the project folder. The version comes from `package.json`.)
 
-**Install:** double-click `SayItScheduleIt-Setup-1.0.0.exe`.
+**Install:** double-click `SayItScheduleIt-Setup-2.0.0.exe`.
 
 1. The installer isn't code-signed, so Windows SmartScreen may say "Windows protected your PC". Click **More info → Run anyway**.
 2. Choose *Only for me* (no admin needed) or *Anyone who uses this computer*, then pick the install folder.
@@ -160,12 +174,13 @@ Everything lives in the per-user app data folder (`app.getPath("userData")`):
 | `settings.json` | Hotkey, reminder lead times, window position, etc. |
 | `api-key.enc` | Your API key, encrypted with the OS key store |
 | `grades.json` | Your courses, grade weights and grades |
+| `research.json` | The researchers you're contacting |
 | `sync-secrets.enc` | Google sign-in token and sync password, encrypted with the OS key store |
 | `notion-token.enc` | Your Notion integration key (if connected), encrypted the same way |
 | `reminders-state.json` | Which reminders were already shown (so you don't get duplicates) |
 | `priority-rubric.md` | Your copy of the priority rubric (installed app) |
 
-Open it from **Settings → Your data → Open data folder**. Development (`npm run dev`) uses the same folder.
+Open it from **Settings → General → Open the folder**. Development (`npm run dev`) uses the same folder.
 
 ---
 
@@ -173,7 +188,7 @@ Open it from **Settings → Your data → Open data folder**. Development (`npm 
 
 How the AI picks High, Medium or Low is controlled by one Markdown file. It's sent to the model with every request, so edits apply to the next thing you type, with no restart.
 
-- **Installed app:** click **Settings → Priority rubric → Open rubric file**. That opens `%APPDATA%\Say It, Schedule It\priority-rubric.md`. **Reset to default** restores the shipped version.
+- **Installed app:** click **Settings → AI → Open the file**. That opens `%APPDATA%\Say It, Schedule It\priority-rubric.md`. **Reset** restores the shipped version.
 - **Development:** edit `prompts/priority-rubric.md` in the repo. That file is also the default that ships with the installer.
 
 Tips: keep the three level names exactly `High`, `Medium` and `Low`; list concrete examples under each; keep the "Reason" section so you keep getting one-line reasons. Explicit wording in your input ("high priority: …") always overrides the rubric, and priorities you set by hand are never changed.
@@ -205,20 +220,20 @@ Every request includes the current date and time, your system time zone, and a 2
 - **Category average:** "Each equal" (the default) averages each item's percentage; "By points" divides total points earned by total possible. *Drop lowest N* removes the N lowest percentages once there are more than N grades.
 - **Current grade:** a weighted average over the categories that have at least one grade, re-scaled to the weight graded so far. This is how Brightspace and Canvas show a "current grade". Bonus marks can take a category above 100%.
 - **"Need X% on the rest":** what you'd need to average on all remaining work to reach your target. It uses the syllabus's "how many" counts for partly graded categories, and ignores dropped-lowest rules when projecting.
-- If your weights don't add up to 100%, the course card warns you. Grades not in any category don't count until you assign them.
+- If your weights don't add up to 100%, the course page warns you. Grades not in any category don't count until you assign them.
 
 ## Connecting Brightspace and Notion
 
 **Brightspace (or Canvas, Google Calendar, Outlook):**
 1. In Brightspace, open **Calendar** and click **Subscribe** (it's sometimes under a ⋯ or settings menu). Choose *All courses* and copy the link.
-2. In the app, open **Settings → Connected calendars**, paste the link, give it a name, and click **Connect**.
+2. In the app, open **Settings → Calendars**, paste the link, give it a name, and click **Connect**.
 
 Some schools turn the calendar feed off. If you can't find *Subscribe*, use screenshots instead: paste one into the text box.
 
 **Notion:**
 1. Go to **notion.so/profile/integrations** → **New integration** → choose your workspace, type **Internal** → save, and copy the **Internal Integration Secret** (starts with `ntn_`).
 2. In Notion, open your assignments/tasks database → **•••** (top right) → **Connections** → add your integration.
-3. In the app: **Settings → Connected calendars → Notion**, paste the secret, then click **Sync this** next to the database.
+3. In the app: **Settings → Calendars → Notion**, paste the secret, then click **Connect** next to the database.
 
 The app reads the database's date property (it prefers one named "Due" or "Deadline") and skips pages whose Done checkbox or Status says they're finished. It uses Notion API version 2022-06-28, which works with standard databases. Notion databases with multiple data sources may not sync.
 
@@ -266,7 +281,7 @@ tests/                       Vitest tests
 
 ## Known limitations
 
-- Google Calendar is supported read-only, through its secret iCal link (Settings → Connected calendars). Two-way Google Calendar sync over OAuth is not implemented.
+- Google Calendar is supported read-only, through its secret iCal link (Settings → Calendars). Two-way Google Calendar sync over OAuth is not implemented.
 - Syncing is one-way: changes you make in the app are not sent back to Brightspace or Notion.
 - Recurring events are edited as a whole series in the event dialog. You can delete a single occurrence, but recurring events can't be dragged.
 - Importing an .ics skips "modified single occurrence" overrides (`RECURRENCE-ID`) and tells you how many it skipped.

@@ -1,3 +1,5 @@
+import type { ResearchSource } from './research';
+
 export const ITEM_KINDS = ['event', 'deadline'] as const;
 export type ItemKind = (typeof ITEM_KINDS)[number];
 
@@ -49,6 +51,10 @@ export interface CalEvent {
   kind?: ItemKind;
   /** Deadlines only: marked as done. */
   done?: boolean;
+  /** Repeating deadlines only: the occurrences marked done (same keys as exdates), so finishing one week doesn't finish them all. */
+  doneDates?: string[];
+  /** Which grade category this counts toward. Missing = worked out from the title; 'none' = doesn't count. */
+  gradeCategoryId?: string;
   /** Optional course code/name, e.g. "BIOL 201". */
   course?: string;
   source: 'ai' | 'manual' | 'import' | 'sync';
@@ -73,6 +79,8 @@ export interface Occurrence {
   start: string;
   end: string;
   allDay: boolean;
+  /** This occurrence is finished (deadlines). */
+  done: boolean;
   event: CalEvent;
 }
 
@@ -108,6 +116,8 @@ export interface Settings {
   windowBounds?: { x?: number; y?: number; width: number; height: number; maximized?: boolean };
   shownTrayHint?: boolean;
   sources: CalendarSource[];
+  /** Trackers that Duet keeps up to date, read into the Research tab. */
+  researchSources: ResearchSource[];
   /** Your own Google Cloud OAuth client ("TVs and Limited Input devices"), if not built into the app. */
   googleClientId?: string;
   googleClientSecret?: string;
@@ -120,6 +130,7 @@ export const DEFAULT_SETTINGS: Settings = {
   allDayReminderTime: '09:00',
   notificationsEnabled: true,
   sources: [],
+  researchSources: [],
 };
 
 /** What the renderer is allowed to know about settings (never the API key). */
@@ -156,6 +167,13 @@ export interface Attachment {
   mediaType: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp' | 'application/pdf';
   /** base64, no data: prefix */
   data: string;
+}
+
+/** Something shared into the phone app from another app. */
+export interface SharedContent {
+  text: string;
+  files: { name: string; type: string; data: string }[];
+  error?: string;
 }
 
 /** Changes the planning assistant suggests; applied only when the user clicks Apply. */
@@ -214,6 +232,8 @@ export interface Course {
   scale: { letter: string; min: number }[];
   /** Your target final grade in percent (for "what do I need"). */
   target: number | null;
+  /** Index into the course colour palette; missing = picked automatically. */
+  color?: number;
   notes: string;
   createdAt: string;
   updatedAt: string;

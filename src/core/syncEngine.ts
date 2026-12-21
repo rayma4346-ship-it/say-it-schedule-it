@@ -1,6 +1,7 @@
 import { canonical, decryptDoc, emptyDoc, encryptDoc, mergeDocs, WrongPasswordError, type SyncDoc } from '../shared/syncDoc';
 import type { EventStore } from './store';
 import type { GradeStore } from './gradeStore';
+import type { ResearchStore } from './researchStore';
 import { platform } from './platform';
 
 /**
@@ -11,7 +12,10 @@ import { platform } from './platform';
  * Scope: drive.file (non-sensitive). Google refuses drive.appdata for the device flow ("Invalid device flow scope").
  */
 
-export type SyncState = 'off' | 'connecting' | 'needs-password' | 'wrong-password' | 'syncing' | 'ok' | 'offline' | 'error' | 'not-configured';
+export type SyncState =
+  | 'off'
+  /** Google signed us out (every 7 days while the Google project is in Testing mode). */
+  | 'expired' | 'connecting' | 'needs-password' | 'wrong-password' | 'syncing' | 'ok' | 'offline' | 'error' | 'not-configured';
 
 export interface SyncStatus {
   state: SyncState;
@@ -31,6 +35,7 @@ export interface SyncSecrets {
 export interface SyncHostDeps {
   events: EventStore;
   grades: GradeStore;
+  research: ResearchStore;
   secrets: SyncSecrets;
   google: () => { clientId: string; clientSecret: string } | null;
   onStatus: (s: SyncStatus) => void;
@@ -68,6 +73,12 @@ class HttpError extends Error {
   }
 }
 
+class SignedOutError extends Error {
+  constructor() {
+    super('Google signed this device out. Reconnect to keep syncing.');
+  }
+}
+
 export class SyncEngine {
   private status: SyncStatus = { state: 'off', lastSync: null, error: null, userCode: null, verificationUrl: null, account: null };
   private access: { token: string; expires: number } | null = null;
@@ -79,6 +90,7 @@ export class SyncEngine {
   private connectAbort: { cancelled: boolean } | null = null;
   private wakePoll: (() => void) | null = null;
   private url: typeof GOOGLE;
+  private unsubscribe: (() => void)[] = [];
 
   constructor(private deps: SyncHostDeps) {
     this.url = { ...GOOGLE, ...(deps.endpoints ?? {}) };
@@ -95,22 +107,30 @@ export class SyncEngine {
 
   /** Start background syncing (on launch, every 2 minutes, and a few seconds after each change). */
   async start(): Promise<void> {
+    this.stop(); // safe to call again (e.g. after signing in again): never two timers or two sets of listeners
     const token = await this.deps.secrets.get('googleRefreshToken');
     this.set({ account: await this.deps.secrets.get('googleAccount') });
     if (!this.deps.google()) return this.set({ state: 'not-configured' });
-    if (!token) return this.set({ state: 'off' });
+    if (!token) return this.set({ state: await this.signedOutState() });
+    this.stop();
     const kick = () => {
       if (!this.applying) this.schedule();
     };
-    this.deps.events.onChange(kick);
-    this.deps.grades.onChange(kick);
+    this.unsubscribe = [this.deps.events.onChange(kick), this.deps.grades.onChange(kick), this.deps.research.onChange(kick)];
     this.timer = setInterval(() => void this.syncNow(), PERIOD_MS);
     void this.syncNow();
   }
 
   stop(): void {
     clearInterval(this.timer);
+    this.timer = undefined;
     clearTimeout(this.debounce);
+    for (const off of this.unsubscribe.splice(0)) off();
+  }
+
+  /** No Google token: either never connected / disconnected on purpose ('off'), or Google signed us out ('expired'). */
+  private async signedOutState(): Promise<SyncState> {
+    return (await this.deps.secrets.get('googleAccount')) ? 'expired' : 'off';
   }
 
   private schedule(): void {
@@ -179,8 +199,10 @@ export class SyncEngine {
           await this.deps.secrets.set('googleRefreshToken', String(tok.refresh_token));
           this.access = { token: String(tok.access_token), expires: Date.now() + (Number(tok.expires_in ?? 3600) - 60) * 1000 };
           this.set({ userCode: null, verificationUrl: null });
-          // Signed in. Looking up the account name is cosmetic; a hiccup here must not undo the sign-in.
-          await this.fetchAccount().catch(() => undefined);
+          // Remember that this device is connected, so a later sign-out is recognised even if the name lookup fails.
+          if (!(await this.deps.secrets.get('googleAccount'))) await this.deps.secrets.set('googleAccount', 'Google');
+          this.connectAbort = null; // signed in: normal syncing may run again
+          await this.fetchAccount(); // cosmetic; never throws
           if (!this.timer) await this.start();
           else void this.syncNow();
           return;
@@ -216,7 +238,10 @@ export class SyncEngine {
   cancelConnect(): void {
     if (this.connectAbort) this.connectAbort.cancelled = true;
     this.wakePoll?.();
-    if (this.status.state === 'connecting') this.set({ state: 'off', userCode: null, verificationUrl: null });
+    if (this.status.state === 'connecting') {
+      this.set({ state: 'off', userCode: null, verificationUrl: null });
+      void this.signedOutState().then((state) => this.status.state === 'off' && this.set({ state }));
+    }
   }
 
   async disconnect(): Promise<void> {
@@ -252,7 +277,8 @@ export class SyncEngine {
   private async fetchAccount(): Promise<void> {
     try {
       const about = (await this.api(`${this.url.about}?fields=user(emailAddress)`)) as { user?: { emailAddress?: string } };
-      const email = about.user?.emailAddress ?? null;
+      const email = about.user?.emailAddress;
+      if (!email) return;
       await this.deps.secrets.set('googleAccount', email);
       this.set({ account: email });
     } catch {
@@ -272,7 +298,7 @@ export class SyncEngine {
     } catch (err) {
       if ((err as { json?: { error?: string } }).json?.error === 'invalid_grant') {
         await this.deps.secrets.set('googleRefreshToken', null);
-        throw new Error('Google sign-in expired. Click Connect to sign in again.');
+        throw new SignedOutError();
       }
       throw err;
     }
@@ -305,7 +331,8 @@ export class SyncEngine {
   private localDoc(): SyncDoc {
     const e = this.deps.events.exportSync();
     const g = this.deps.grades.exportSync();
-    return { ...emptyDoc(), events: e.events, eventTombstones: e.tombstones, dismissed: e.dismissed, courses: g.courses, courseTombstones: g.tombstones };
+    const r = this.deps.research.exportSync();
+    return { ...emptyDoc(), events: e.events, eventTombstones: e.tombstones, dismissed: e.dismissed, courses: g.courses, courseTombstones: g.tombstones, outreach: r.people, outreachTombstones: r.tombstones };
   }
 
   private async findFile(): Promise<{ id: string; headRevisionId: string } | null> {
@@ -316,7 +343,7 @@ export class SyncEngine {
 
   private async syncOnce(): Promise<void> {
     if (this.connectAbort) return; // signing in: don't touch the status (it's showing the code)
-    if (!(await this.deps.secrets.get('googleRefreshToken'))) return this.set({ state: 'off' });
+    if (!(await this.deps.secrets.get('googleRefreshToken'))) return this.set({ state: await this.signedOutState() });
     const password = await this.deps.secrets.get('syncPassword');
     if (!password) return this.set({ state: 'needs-password' });
     if (!platform.isOnline()) return this.set({ state: 'offline' });
@@ -348,10 +375,14 @@ export class SyncEngine {
           }
         }
         if (canonical(local) !== mergedText) {
+          // You may have changed something while we were talking to Google: merge with what's here *now*,
+          // not with the copy from before the upload. (That change already scheduled another sync.)
+          const latest = mergeDocs(this.localDoc(), merged);
           this.applying = true;
           try {
-            this.deps.events.importSync(merged.events, merged.eventTombstones, merged.dismissed);
-            this.deps.grades.importSync(merged.courses, merged.courseTombstones);
+            this.deps.events.importSync(latest.events, latest.eventTombstones, latest.dismissed);
+            this.deps.grades.importSync(latest.courses, latest.courseTombstones);
+            this.deps.research.importSync(latest.outreach, latest.outreachTombstones);
           } finally {
             this.applying = false;
           }
@@ -361,6 +392,7 @@ export class SyncEngine {
       throw new Error('Your other device kept changing things while syncing. It will try again shortly.');
     } catch (err) {
       if (err instanceof WrongPasswordError) return this.set({ state: 'wrong-password', error: err.message });
+      if (err instanceof SignedOutError) return this.set({ state: 'expired', error: null });
       this.set({ state: platform.isOnline() ? 'error' : 'offline', error: describe(err) });
     }
   }
@@ -384,14 +416,12 @@ function describe(err: unknown): string {
 }
 
 function describeKnown(err: HttpError): string {
-  {
-    if (/invalid_client/.test(err.body)) return 'The Google client ID or secret is wrong (see the setup steps).';
-    if (err.status === 401 || err.status === 403) {
-      if (/accessNotConfigured|SERVICE_DISABLED|has not been used/i.test(err.body)) return 'The Google Drive API is not enabled in your Google Cloud project (see the setup steps).';
-      return 'Google refused access. Try Disconnect, then Connect again.';
-    }
-    if (/invalid_scope/.test(err.body)) return 'Google refused the Drive permission this app asks for.';
-    if (/restricted_client|unauthorized_client/.test(err.body)) return 'This Google client can\'t use this sign-in method. Make sure it was created as "TVs and Limited Input devices".';
-    return err.message;
+  if (/invalid_client/.test(err.body)) return 'The Google client ID or secret is wrong (see the setup steps).';
+  if (err.status === 401 || err.status === 403) {
+    if (/accessNotConfigured|SERVICE_DISABLED|has not been used/i.test(err.body)) return 'The Google Drive API is not enabled in your Google Cloud project (see the setup steps).';
+    return 'Google refused access. Try Disconnect, then Connect again.';
   }
+  if (/invalid_scope/.test(err.body)) return 'Google refused the Drive permission this app asks for.';
+  if (/restricted_client|unauthorized_client/.test(err.body)) return 'This Google client can\'t use this sign-in method. Make sure it was created as "TVs and Limited Input devices".';
+  return err.message;
 }

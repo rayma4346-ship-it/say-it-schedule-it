@@ -1,5 +1,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
-import type { Attachment, CalEvent, ChatEvent, Course, DraftEvent, EventsSnapshot, GradeEntryProposal, NotionDatabaseInfo, ParseResult, Priority, PublicSettings, Settings, SyllabusImport, SyncStatus } from '../shared/types';
+import type { Attachment, CalEvent, ChatEvent, Course, DraftEvent, EventsSnapshot, GradeEntryProposal, NotionDatabaseInfo, ParseResult, Priority, PublicSettings, Settings, SharedContent, SyllabusImport, SyncStatus } from '../shared/types';
+import type { Outreach } from '../shared/research';
+import type { ResearchSnapshot } from '../core/researchStore';
 
 type GradesSnapshot = { courses: Course[]; undoLabel: string | null };
 type GradeEntry = { courseId: string; categoryId: string; itemId: string | null; itemName: string; score: number; outOf: number };
@@ -40,7 +42,7 @@ const api = {
   deleteOccurrence: (id: string, start: string): Promise<EventsSnapshot> => ipcRenderer.invoke('events:deleteOccurrence', id, start),
   setPriority: (id: string, p: Priority): Promise<EventsSnapshot> => ipcRenderer.invoke('events:setPriority', id, p),
   undo: (): Promise<EventsSnapshot> => ipcRenderer.invoke('events:undo'),
-  setDone: (id: string, done: boolean): Promise<EventsSnapshot> => ipcRenderer.invoke('events:setDone', id, done),
+  setDone: (id: string, done: boolean, occurrenceStart?: string): Promise<EventsSnapshot> => ipcRenderer.invoke('events:setDone', id, done, occurrenceStart ?? null),
 
   listGrades: (): Promise<GradesSnapshot> => ipcRenderer.invoke('grades:list'),
   saveCourse: (c: Course): Promise<GradesSnapshot> => ipcRenderer.invoke('grades:saveCourse', c),
@@ -52,6 +54,17 @@ const api = {
   onGradesChanged: (cb: (s: GradesSnapshot) => void) => on('grades:changed', cb),
   onEventsChanged: (cb: (s: EventsSnapshot) => void) => on('events:changed', cb),
   onFocusEvent: (cb: (p: { eventId: string; start: string }) => void) => on('focus-event', cb),
+
+  listResearch: (): Promise<ResearchSnapshot> => ipcRenderer.invoke('research:list'),
+  savePerson: (o: Outreach): Promise<Result> => ipcRenderer.invoke('research:save', o),
+  deletePerson: (id: string): Promise<ResearchSnapshot> => ipcRenderer.invoke('research:delete', id),
+  undoResearch: (): Promise<ResearchSnapshot> => ipcRenderer.invoke('research:undo'),
+  /** Read a message from Duet (or a note, or a screenshot) and add what it says. */
+  readResearch: (text: string, files: Attachment[]): Promise<Result<{ added: number; updated: number }>> => ipcRenderer.invoke('research:read', text, files),
+  addResearchSource: (s: { type: 'sheet' | 'notion'; name: string; target: string }): Promise<{ ok: boolean; message: string }> => ipcRenderer.invoke('research:addSource', s),
+  removeResearchSource: (id: string): Promise<void> => ipcRenderer.invoke('research:removeSource', id),
+  syncResearch: (): Promise<{ ok: boolean; message: string }> => ipcRenderer.invoke('research:sync'),
+  onResearchChanged: (cb: (s: ResearchSnapshot) => void) => on('research:changed', cb),
 
   exportIcs: (): Promise<Result<{ path: string; count: number }>> => ipcRenderer.invoke('ics:export'),
   importIcs: (): Promise<Result<{ added: number; updated: number; skipped: number; warnings: string[] }>> => ipcRenderer.invoke('ics:import'),
@@ -81,6 +94,9 @@ const api = {
   resizeQuick: (h: number): Promise<void> => ipcRenderer.invoke('quick:resize', h),
   openMain: (): Promise<void> => ipcRenderer.invoke('app:openMain'),
   onQuickShown: (cb: () => void) => on('quick:shown', cb),
+
+  /** Android only: text or files shared from another app. Never fires on the desktop. */
+  onShared: (_cb: (s: SharedContent) => void): (() => void) => () => undefined,
 };
 
 export type Api = typeof api;

@@ -39,6 +39,7 @@ export function computeReminders(events: CalEvent[], cfg: ReminderConfig, from: 
     // Occurrences that could have a reminder inside [from, to].
     const occs = expandEvent(ev, from, new Date(to.getTime() + (maxLead + 24 * 60) * 60_000));
     for (const o of occs) {
+      if (o.done) continue;
       const anchor = o.allDay ? wallToInstant(o.start, cfg.allDayReminderTime, ev.timeZone) : o.start;
       const anchorMs = new Date(anchor).getTime();
       for (const lead of leads) {

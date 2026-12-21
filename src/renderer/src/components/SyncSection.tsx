@@ -2,143 +2,149 @@ import { useEffect, useState } from 'react';
 import { DateTime } from 'luxon';
 import type { PublicSettings, SyncStatus } from '../../../shared/types';
 
-/** Settings → Sync with your phone / computer (Google Drive). */
-export function SyncSection({ settings }: { settings: PublicSettings }) {
+export function useSyncStatus(): SyncStatus | null {
   const [status, setStatus] = useState<SyncStatus | null>(null);
-  const [pw, setPw] = useState('');
-  const [pw2, setPw2] = useState('');
-  const [startingOver, setStartingOver] = useState(false);
-  const [clientId, setClientId] = useState(settings.googleClientId ?? '');
-  const [clientSecret, setClientSecret] = useState(settings.googleClientSecret ?? '');
-  const [showAdvanced, setShowAdvanced] = useState(!settings.googleConfigured);
-  const phone = settings.platform === 'android' || settings.platform === 'web';
-  const other = phone ? 'computer' : 'phone';
-
   useEffect(() => {
     void window.api.syncStatus().then(setStatus);
     return window.api.onSyncStatus(setStatus);
   }, []);
+  return status;
+}
+
+/** Settings → Sync: the same data on the phone and the computer, through Google Drive. */
+export function SyncSection({ settings }: { settings: PublicSettings }) {
+  const status = useSyncStatus();
+  const [pw, setPw] = useState('');
+  const [pw2, setPw2] = useState('');
+  const [startingOver, setStartingOver] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [clientId, setClientId] = useState(settings.googleClientId ?? '');
+  const [clientSecret, setClientSecret] = useState(settings.googleClientSecret ?? '');
+  const phone = settings.platform === 'android' || settings.platform === 'web';
+  const other = phone ? 'computer' : 'phone';
 
   const st = status?.state ?? 'off';
   const firstDevice = !status?.lastSync;
+  const twice = startingOver || (st === 'needs-password' && firstDevice);
+  const site = status?.verificationUrl ?? 'https://www.google.com/device';
 
   return (
-    <section className="grid gap-2">
-      <h3 className="font-semibold">{phone ? '💻 Sync with your computer' : '📱 Sync with your phone'}</h3>
-      <p className="text-slate-600 dark:text-slate-300">
-        Keeps events, deadlines and grades the same on your {phone ? 'computer' : 'phone'} and here, through an encrypted file in your own Google Drive (only this app can read it; it's called say-it-schedule-it.sync — don't delete it). Changes show up within a couple of minutes.
-      </p>
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-6">
+      <p className="text-muted">Keeps your calendar, grades and research the same on this {phone ? 'phone' : 'computer'} and your {other}, through an encrypted file in your Google Drive.</p>
 
       {!settings.googleConfigured || st === 'not-configured' ? (
-        <p className="badge-check">Google sign-in isn't set up in this copy of the app yet. Follow "Set up Google Drive sync" in the README, or paste your own client below.</p>
+        <p className="text-warn">Google sign-in isn't set up in this copy of the app. Add a Google client below.</p>
       ) : st === 'off' ? (
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid justify-items-start gap-2">
           <button type="button" className="btn-primary" onClick={() => void window.api.syncConnect()}>
             Connect Google Drive
           </button>
-          {status?.error && <span className="text-xs text-red-600">{status.error}</span>}
+          {status?.error && <p className="text-alert">{status.error}</p>}
+        </div>
+      ) : st === 'expired' ? (
+        <div className="grid justify-items-start gap-2">
+          <p>Google signed this device out, so sync is paused. Your data is safe here, and changes sync after you reconnect.</p>
+          <button type="button" className="btn-primary" onClick={() => void window.api.syncConnect()}>
+            Reconnect
+          </button>
         </div>
       ) : st === 'connecting' ? (
-        <div className="grid gap-2 rounded-lg bg-indigo-50 p-3 dark:bg-indigo-500/10">
-          {status?.userCode ? (
-            <>
-              <p>
-                On any device, go to <b>{status.verificationUrl}</b>, sign in with your Google account, and enter this code:
-              </p>
-              <div className="select-all text-center font-mono text-3xl font-bold tracking-widest">{status.userCode}</div>
-              <div className="flex flex-wrap gap-2">
-                <button type="button" className="btn-primary" onClick={() => void window.api.openUrl(status.verificationUrl ?? 'https://www.google.com/device')}>
-                  Open {status.verificationUrl?.replace(/^https:\/\/(www\.)?/, '')}
-                </button>
-                <button type="button" className="btn" onClick={() => void navigator.clipboard?.writeText(status.userCode ?? '')}>
-                  Copy code
-                </button>
-                <button type="button" className="btn" onClick={() => void window.api.syncCancel()}>
-                  Cancel
-                </button>
-              </div>
-              <p className="text-xs text-slate-500">If Google says the app isn't verified, click Advanced → Go to the app. It's your own Google project. This page updates by itself once you approve.</p>
-            </>
-          ) : (
-            <p>Getting a code from Google…</p>
-          )}
-        </div>
-      ) : st === 'needs-password' || st === 'wrong-password' || startingOver ? (
-        <div className="grid gap-2 rounded-lg bg-slate-50 p-3 dark:bg-slate-900">
-          {st === 'wrong-password' && !startingOver ? (
-            <p className="text-red-600">⚠ That password doesn't match the one used on your {other}. Enter the same sync password.</p>
-          ) : startingOver ? (
-            <p>Choose a new sync password. The copy in Drive is replaced by this device's data; then enter the new password on your {other} and its data is merged back in.</p>
-          ) : (
+        status?.userCode ? (
+          <div className="grid justify-items-start gap-3">
             <p>
-              {firstDevice ? 'Choose a sync password (at least 8 characters).' : 'Enter your sync password.'} Your data is encrypted with it before it leaves this device. Use the <b>same password</b> on your {other}. It's saved on each device, so you only type it once.
+              Go to <span className="font-medium">{site.replace(/^https:\/\/(www\.)?/, '')}</span>, sign in to Google, and enter this code:
             </p>
-          )}
-          <div className="flex flex-wrap gap-2">
-            <input type="password" className="input w-56" placeholder="Sync password" value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="new-password" />
-            {(startingOver || (st === 'needs-password' && firstDevice)) && <input type="password" className="input w-56" placeholder="Type it again" value={pw2} onChange={(e) => setPw2(e.target.value)} autoComplete="new-password" />}
-            <button
-              type="button"
-              className="btn-primary"
-              disabled={pw.length < 8 || ((startingOver || (st === 'needs-password' && firstDevice)) && pw !== pw2)}
-              onClick={() => {
-                void (startingOver ? window.api.syncStartOver(pw) : window.api.syncSetPassword(pw));
-                setPw('');
-                setPw2('');
-                setStartingOver(false);
-              }}
-            >
+            <div className="text-3xl font-semibold tracking-widest tabular-nums select-all">{status.userCode}</div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(status.userCode ?? '').then(() => setCopied(true), () => undefined);
+                  void window.api.openUrl(site);
+                }}
+              >
+                Copy code and open Google
+              </button>
+              <button type="button" className="btn-quiet" onClick={() => void window.api.syncCancel()}>
+                Cancel
+              </button>
+            </div>
+            <p className="text-xs text-muted">{copied ? 'Code copied. ' : ''}Come back here afterwards. If Google says the app isn't verified, choose Advanced and continue: it's your own project.</p>
+          </div>
+        ) : (
+          <p className="flex items-center gap-2 text-muted">
+            <span className="spinner" /> Getting a code from Google
+          </p>
+        )
+      ) : st === 'needs-password' || st === 'wrong-password' || startingOver ? (
+        <form
+          className="grid justify-items-start gap-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (pw.length < 8 || (twice && pw !== pw2)) return;
+            void (startingOver ? window.api.syncStartOver(pw) : window.api.syncSetPassword(pw));
+            setPw('');
+            setPw2('');
+            setStartingOver(false);
+          }}
+        >
+          <p className={st === 'wrong-password' && !startingOver ? 'text-alert' : ''}>
+            {startingOver
+              ? `Choose a new sync password. Then enter it on your ${other} too, and its data is merged back in.`
+              : st === 'wrong-password'
+                ? `That isn't the password your ${other} uses. Enter the same one.`
+                : firstDevice
+                  ? `Choose a sync password of at least 8 characters. It encrypts your data, and you'll enter the same one on your ${other}.`
+                  : 'Enter your sync password.'}
+          </p>
+          <div className="flex w-full flex-wrap gap-2">
+            <input type="password" className="input w-52" placeholder="Sync password" aria-label="Sync password" value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="new-password" />
+            {twice && <input type="password" className="input w-52" placeholder="Type it again" aria-label="Type it again" value={pw2} onChange={(e) => setPw2(e.target.value)} autoComplete="new-password" />}
+            <button type="submit" className="btn-primary" disabled={pw.length < 8 || (twice && pw !== pw2)}>
               {startingOver ? 'Start over' : 'Save'}
             </button>
           </div>
           {st === 'wrong-password' && !startingOver && (
-            <button type="button" className="link w-fit text-xs" onClick={() => setStartingOver(true)}>
-              Forgot it? Start over with a new password
+            <button type="button" className="link text-xs text-muted" onClick={() => setStartingOver(true)}>
+              Forgot it? Start over with a new one
             </button>
           )}
-        </div>
+        </form>
       ) : (
-        <div className="flex flex-wrap items-center gap-2">
-          <span className={st === 'error' ? 'text-red-600' : st === 'offline' ? 'text-amber-700 dark:text-amber-400' : 'text-emerald-700 dark:text-emerald-400'}>
-            {st === 'syncing' ? '⟳ Syncing…' : st === 'offline' ? '⚠ Offline - will sync when you reconnect' : st === 'error' ? `⚠ ${status?.error}` : `✓ Synced ${status?.lastSync ? DateTime.fromISO(status.lastSync).toRelative() : ''}`}
-          </span>
-          {status?.account && <span className="text-xs text-slate-500">({status.account})</span>}
-          <span className="ml-auto flex gap-2">
+        <div className="grid justify-items-start gap-2">
+          <p className={st === 'error' ? 'text-alert' : ''}>
+            {st === 'syncing' ? 'Syncing…' : st === 'offline' ? "You're offline. Changes sync when you're back." : st === 'error' ? status?.error : `Synced ${status?.lastSync ? DateTime.fromISO(status.lastSync).toRelative() : ''}`}
+          </p>
+          {status?.account && <p className="text-xs text-muted">{status.account}</p>}
+          <div className="mt-1 flex gap-2">
             <button type="button" className="btn" onClick={() => void window.api.syncNow()} disabled={st === 'syncing'}>
               Sync now
             </button>
             <button
               type="button"
-              className="btn text-red-600"
+              className="btn-quiet"
               onClick={() => {
                 if (confirm(`Stop syncing this device? Your data stays here and on your ${other}.`)) void window.api.syncDisconnect();
               }}
             >
               Disconnect
             </button>
-          </span>
+          </div>
         </div>
       )}
 
-      {(
-        <div>
-          <button type="button" className="link text-xs" onClick={() => setShowAdvanced((s) => !s)}>
-            {showAdvanced ? '▾' : '▸'} Google client {settings.googleBuiltIn ? '(built into this copy)' : ''}
+      <details open={!settings.googleConfigured || undefined}>
+        <summary className="text-xs text-muted">Google client</summary>
+        <div className="mt-2 grid justify-items-start gap-2">
+          <p className="text-xs text-muted">{settings.googleBuiltIn ? 'One is built into this app. Anything you save here is used instead.' : 'Create an OAuth client of type “TVs and Limited Input devices” in Google Cloud and paste its details.'}</p>
+          <input className="input" placeholder="Client ID" aria-label="Client ID" value={clientId} onChange={(e) => setClientId(e.target.value)} spellCheck={false} />
+          <input className="input" type="password" placeholder="Client secret" aria-label="Client secret" value={clientSecret} onChange={(e) => setClientSecret(e.target.value)} spellCheck={false} autoComplete="off" />
+          <button type="button" className="btn" onClick={() => void window.api.updateSettings({ googleClientId: clientId.trim(), googleClientSecret: clientSecret.trim() })}>
+            Save
           </button>
-          {showAdvanced && (
-            <div className="mt-2 grid gap-2">
-              <p className="text-xs text-slate-500">Only needed if this copy doesn't have one built in, or the built-in one doesn't work (a client saved here is used instead). Create an OAuth client of type "TVs and Limited Input devices" in your Google Cloud project, then paste its ID and secret.</p>
-              <input className="input" placeholder="Client ID (….apps.googleusercontent.com)" value={clientId} onChange={(e) => setClientId(e.target.value)} spellCheck={false} />
-              <input className="input" placeholder="Client secret" value={clientSecret} onChange={(e) => setClientSecret(e.target.value)} spellCheck={false} />
-              <div>
-                <button type="button" className="btn" onClick={() => void window.api.updateSettings({ googleClientId: clientId.trim(), googleClientSecret: clientSecret.trim() })}>
-                  Save Google client
-                </button>
-              </div>
-            </div>
-          )}
         </div>
-      )}
-    </section>
+      </details>
+    </div>
   );
 }

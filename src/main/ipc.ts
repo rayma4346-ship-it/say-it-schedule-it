@@ -13,6 +13,10 @@ import type { SyncEngine } from '../core/syncEngine';
 import { BUILT_IN_GOOGLE, googleConfig } from '../core/buildConfig';
 import { importSyllabus, parseGrades } from '../core/gradesAi';
 import type { SyncService } from './syncService';
+import type { ResearchSync } from './researchSync';
+import type { ResearchStore } from '../core/researchStore';
+import { readResearch } from '../core/researchAi';
+import { OutreachSchema } from '../shared/research';
 import { normalizeFeedUrl } from '../shared/sync';
 import { readRubric, resetRubric, rubricPath } from './paths';
 import type { EventStore } from '../core/store';
@@ -27,6 +31,8 @@ export interface IpcContext {
   notionToken: SecretStore;
   chat: ChatSession;
   grades: GradeStore;
+  research: ResearchStore;
+  researchSync: ResearchSync;
   syncEngine: SyncEngine;
   restartSync: () => void;
   sync: SyncService;
@@ -195,7 +201,7 @@ export function registerIpc(ctx: IpcContext): void {
     const candidates = store.list().filter((e) => upcomingIds.has(e.id) && !e.priorityUserSet);
     const locked = store.list().filter((e) => upcomingIds.has(e.id) && e.priorityUserSet).length;
     if (!candidates.length) return { ok: true, changed: 0, locked };
-    const res = await reassessPriorities(candidates, secrets.get(), readRubric(), now, tz());
+    const res = await reassessPriorities(candidates, secrets.get(), readRubric(), now, tz(), ctx.grades.list());
     if (!res.ok) return res;
     const r = store.applyAiPriorities(res.data.items);
     return { ok: true, changed: r.changed, locked: locked + r.locked };
@@ -208,7 +214,7 @@ export function registerIpc(ctx: IpcContext): void {
   handle('events:deleteOccurrence', z.tuple([z.string(), z.string()]), (_e, id, start) => store.removeOccurrence(id, start));
   handle('events:setPriority', z.tuple([z.string(), z.enum(PRIORITIES)]), (_e, id, p) => store.setPriority(id, p));
   handle('events:undo', none, () => store.undo());
-  handle('events:setDone', z.tuple([z.string(), z.boolean()]), (_e, id, done) => store.setDone(id, done));
+  handle('events:setDone', z.tuple([z.string(), z.boolean(), z.string().max(60).nullable()]), (_e, id, done, occ) => store.setDone(id, done, occ ?? undefined));
 
   // ----- sync with your phone (Google Drive) -----
   handle('sync:status', none, () => ctx.syncEngine.getStatus());
@@ -221,8 +227,8 @@ export function registerIpc(ctx: IpcContext): void {
   handle('sync:setPassword', z.tuple([z.string().min(8).max(200)]), (_e, pw) => ctx.syncEngine.setPassword(pw));
   handle('sync:now', none, () => ctx.syncEngine.syncNow());
   handle('sync:startOver', z.tuple([z.string().min(8).max(200)]), (_e, pw) => ctx.syncEngine.startOver(pw));
-  handle('app:openUrl', z.tuple([z.string().url().max(500)]), async (_e, url) => {
-    if (!/^https:\/\/(www\.)?(google\.com|github\.com|console\.cloud\.google\.com|console\.anthropic\.com|notion\.so)\//.test(url)) return { ok: false };
+  handle('app:openUrl', z.tuple([z.string().url().max(12000)]), async (_e, url) => {
+    if (!/^https:\/\/(www\.)?(google\.com|mail\.google\.com|docs\.google\.com|github\.com|console\.cloud\.google\.com|console\.anthropic\.com|notion\.so)\//.test(url)) return { ok: false };
     await shell.openExternal(url);
     return { ok: true };
   });
@@ -241,6 +247,30 @@ export function registerIpc(ctx: IpcContext): void {
     if (!files.length && !text.trim()) return { ok: false, error: 'Type your grades or paste a screenshot.' };
     return parseGrades(text, files, secrets.get(), ctx.grades.list());
   });
+
+  // ----- research -----
+  handle('research:list', none, () => ctx.research.snapshot());
+  handle('research:save', z.tuple([OutreachSchema]), (_e, o) => {
+    try {
+      ctx.research.savePerson(o);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: (err as Error).message };
+    }
+  });
+  handle('research:delete', z.tuple([z.string().max(200)]), (_e, id) => ctx.research.deletePerson(id));
+  handle('research:undo', none, () => ctx.research.undo());
+  handle('research:read', z.tuple([z.string().max(MAX_INPUT_CHARS * 4), AttachmentsSchema]), async (_e, text, files) => {
+    const r = await readResearch(text, files, secrets.get(), ctx.research.list(), new Date());
+    if (!r.ok) return r;
+    if (!r.people.length) return { ok: false, error: r.message ?? "I didn't find a researcher in that." };
+    return { ok: true, ...ctx.research.addInfo(r.people) };
+  });
+  handle('research:addSource', z.tuple([z.object({ type: z.enum(['sheet', 'notion']), name: z.string().min(1).max(120), target: z.string().min(1).max(2000) })]), (_e, s) =>
+    ctx.researchSync.add({ type: s.type, name: s.name.trim(), ...(s.type === 'sheet' ? { url: s.target.trim() } : { notionDatabaseId: s.target }) }),
+  );
+  handle('research:removeSource', z.tuple([z.string().max(100)]), (_e, id) => ctx.researchSync.remove(id));
+  handle('research:sync', none, () => ctx.researchSync.syncAll());
 
   handle('ics:export', none, async () => {
     const win = ctx.mainWindow();

@@ -4,7 +4,7 @@ import { platform } from './platform';
 import { AiReassessSchema, AiResponseSchema, type AiReassess } from '../shared/schema';
 import { buildReassessMessage, buildSystemPrompt, buildUserMessage } from '../shared/prompt';
 import { normalizeAiResponse } from '../shared/normalize';
-import type { Attachment, CalEvent, ParseResult } from '../shared/types';
+import type { Attachment, CalEvent, Course, ParseResult } from '../shared/types';
 import { MODEL } from './config';
 
 type Failure = Extract<ParseResult, { ok: false }>;
@@ -76,7 +76,7 @@ export async function parseText(text: string, attachments: Attachment[], apiKey:
   }
 }
 
-export async function reassessPriorities(events: CalEvent[], apiKey: string | null, rubric: string, now: Date, tz: string): Promise<{ ok: true; data: AiReassess } | Failure> {
+export async function reassessPriorities(events: CalEvent[], apiKey: string | null, rubric: string, now: Date, tz: string, courses: Course[] = []): Promise<{ ok: true; data: AiReassess } | Failure> {
   if (!apiKey) return { ok: false, kind: 'no-key', error: 'Add your Anthropic API key in Settings first.' };
   if (!platform.isOnline()) return { ok: false, kind: 'offline', error: "You're offline." };
   try {
@@ -84,7 +84,7 @@ export async function reassessPriorities(events: CalEvent[], apiKey: string | nu
       model: MODEL,
       max_tokens: 16000,
       system: buildSystemPrompt(rubric),
-      messages: [{ role: 'user', content: buildReassessMessage(events, now, tz) }],
+      messages: [{ role: 'user', content: buildReassessMessage(events, now, tz, courses) }],
       output_config: { effort: 'low', format: zodOutputFormat(AiReassessSchema) },
     });
     const checked = AiReassessSchema.safeParse(res.parsed_output);

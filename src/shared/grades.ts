@@ -107,3 +107,37 @@ export function courseLabel(c: Pick<Course, 'code' | 'name'>): string {
 export function fmtPct(n: number | null, digits = 1): string {
   return n === null ? '–' : `${n.toFixed(digits)}%`;
 }
+
+/** A category you could still earn marks in, and how much of the course that is. */
+export interface OpenCategory {
+  category: GradeCategory;
+  /** Percent of the final grade still to come from this category. */
+  weightLeft: number;
+}
+
+export function openCategories(r: CourseResult): OpenCategory[] {
+  return r.categories.filter((k) => k.category.weight > 0 && k.remaining > 1e-9).map((k) => ({ category: k.category, weightLeft: k.category.weight * k.remaining }));
+}
+
+/**
+ * "What if": the course average if the work still to come averages the given percent in each category.
+ * Categories without a guess are left out, like ungraded work is in the current average.
+ * (Dropped-lowest rules apply to grades you already have; guesses are averages, so nothing is dropped from them.)
+ */
+export function whatIf(r: CourseResult, guesses: Record<string, number | undefined>): number | null {
+  let earned = 0;
+  let weight = 0;
+  for (const k of r.categories) {
+    const w = k.category.weight;
+    if (!(w > 0)) continue;
+    const guess = guesses[k.category.id];
+    const doneShare = k.average === null ? 0 : guess === undefined ? 1 : 1 - k.remaining;
+    earned += w * doneShare * (k.average ?? 0) * 100;
+    weight += w * doneShare;
+    if (guess !== undefined && k.remaining > 0) {
+      earned += w * k.remaining * guess;
+      weight += w * k.remaining;
+    }
+  }
+  return weight > 0 ? earned / weight : null;
+}

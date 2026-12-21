@@ -1,469 +1,373 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CalendarDays, CircleCheck, GraduationCap, Mail, MessageCircle, Plus, Settings, Sun, type LucideIcon } from 'lucide-react';
 import { DateTime } from 'luxon';
-import type { Attachment, CalEvent, DraftEvent, EventsSnapshot, Occurrence, ParseResult, Priority, PublicSettings } from '../../shared/types';
-import { ChatPanel } from './components/ChatPanel';
-import { DeadlinesView } from './components/DeadlinesView';
-import { GradesView } from './components/GradesView';
-import type { Course } from '../../shared/types';
-import { PRIORITIES, kindOf } from '../../shared/types';
-import { PRIORITY_META } from '../../shared/priority';
-import { InputBar, type InputHandle } from './components/InputBar';
-import { ConfirmPanel } from './components/ConfirmPanel';
+import { kindOf, type CalEvent, type Course, type EventsSnapshot, type Occurrence, type PublicSettings, type SharedContent } from '../../shared/types';
+import type { Outreach } from '../../shared/research';
+import type { ResearchSnapshot } from '../../core/researchStore';
+import { courseColorer } from '../../shared/courseColors';
+import { AddBox, useAdding } from './components/AddBox';
 import { CalendarView, type CalendarHandle } from './components/CalendarView';
-import { Agenda } from './components/Agenda';
+import { ChatPanel, type ChatHandle } from './components/ChatPanel';
+import { DeadlinesView } from './components/DeadlinesView';
 import { EventDialog } from './components/EventDialog';
+import { GradesView } from './components/GradesView';
+import type { InputHandle } from './components/InputBar';
+import { Modal } from './components/Modal';
+import { PersonDialog, ResearchView, type ResearchHandle } from './components/ResearchView';
 import { SettingsDialog } from './components/SettingsDialog';
+import { useSyncStatus } from './components/SyncSection';
+import { TodayView } from './components/TodayView';
+import { Ctx, useNarrow, type AppContext, type SettingsTab, type UndoTarget } from './lib/app';
+import { sharedToFile } from './lib/attachments';
+import { useBack } from './lib/back';
+import { CoursesCtx } from './lib/courses';
 import { blankAllDay, blankEvent, TZ } from './lib/form';
+import { fmtDay } from './lib/format';
+import { readLocal, writeLocal } from './lib/local';
 
-type Failure = Extract<ParseResult, { ok: false }>;
-interface DialogState {
+type View = 'today' | 'calendar' | 'deadlines' | 'grades' | 'research';
+const VIEWS: readonly { id: View; label: string; short: string; icon: LucideIcon }[] = [
+  { id: 'today', label: 'Today', short: 'Today', icon: Sun },
+  { id: 'calendar', label: 'Calendar', short: 'Calendar', icon: CalendarDays },
+  { id: 'deadlines', label: 'Deadlines', short: 'Due', icon: CircleCheck },
+  { id: 'grades', label: 'Grades', short: 'Grades', icon: GraduationCap },
+  { id: 'research', label: 'Research', short: 'Research', icon: Mail },
+];
+
+interface Dialog {
   event: CalEvent;
   isNew: boolean;
-  occurrence?: { start: string; end: string; allDay: boolean };
+  occurrence?: Occurrence;
 }
-
-function readVisible(): Set<Priority> {
-  try {
-    const v = JSON.parse(localStorage.getItem('visiblePriorities') ?? 'null') as Priority[] | null;
-    if (Array.isArray(v) && v.length) return new Set(v.filter((p) => (PRIORITIES as readonly string[]).includes(p)));
-  } catch {
-    /* ignore */
-  }
-  return new Set(PRIORITIES);
+interface Toast {
+  id: number;
+  text: string;
+  undo?: UndoTarget;
 }
 
 export function App() {
-  const [snap, setSnap] = useState<EventsSnapshot>({ events: [], undoLabel: null });
-  const [settings, setSettings] = useState<PublicSettings | null>(null);
-  const [text, setText] = useState('');
-  const [files, setFiles] = useState<Attachment[]>([]);
-  const [rightTab, setRightTab] = useState<'upcoming' | 'plan'>(() => {
-    try {
-      return localStorage.getItem('rightTab') === 'plan' ? 'plan' : 'upcoming';
-    } catch {
-      return 'upcoming';
-    }
-  });
-  const [parsing, setParsing] = useState(false);
-  const [failure, setFailure] = useState<Failure | null>(null);
-  const [info, setInfo] = useState<string | null>(null);
-  const [drafts, setDrafts] = useState<DraftEvent[]>([]);
-  const [dialog, setDialog] = useState<DialogState | null>(null);
-  const [settingsOpen, setSettingsOpen] = useState<false | 'normal' | 'first'>(false);
-  const [visible, setVisible] = useState<Set<Priority>>(readVisible);
-  const [toast, setToast] = useState<string | null>(null);
-  const [reassessing, setReassessing] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [snap, setSnap] = useState<EventsSnapshot | null>(null);
   const [grades, setGrades] = useState<{ courses: Course[]; undoLabel: string | null }>({ courses: [], undoLabel: null });
-  const [mainTab, setMainTab] = useState<'calendar' | 'deadlines' | 'grades'>(() => readLocal('mainTab', ['calendar', 'deadlines', 'grades'], 'calendar'));
-  const [showDeadlines, setShowDeadlines] = useState<boolean>(() => readLocal('showDeadlines', ['1', '0'], '0') === '1');
-  const narrow = useNarrow();
-  const [phoneTab, setPhoneTab] = useState<PhoneTab>(() => readLocal('phoneTab', PHONE_TABS, 'upcoming'));
-  useEffect(() => writeLocal('phoneTab', phoneTab), [phoneTab]);
-  // On a phone the bottom bar picks the view; the main-tab views follow it.
-  const shownMain: 'calendar' | 'deadlines' | 'grades' | null = narrow ? (phoneTab === 'calendar' || phoneTab === 'deadlines' || phoneTab === 'grades' ? phoneTab : null) : mainTab;
-  const shownSide: 'upcoming' | 'plan' | null = narrow ? (phoneTab === 'upcoming' || phoneTab === 'plan' ? phoneTab : null) : rightTab;
+  const [research, setResearch] = useState<ResearchSnapshot>({ people: [], undoLabel: null });
+  const [settings, setSettings] = useState<PublicSettings | null>(null);
+  const sync = useSyncStatus();
+  const phone = useNarrow();
+  // Always opens on Today: that's the page that answers "what now?".
+  const [view, setView] = useState<View>('today');
+  const [chat, setChat] = useState(() => readLocal('chatOpen', ['1', '0'], '0') === '1' && !window.matchMedia('(max-width: 767px)').matches);
+  const [adderOpen, setAdderOpen] = useState(false);
+  const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [person, setPerson] = useState<Outreach | null>(null);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
+  const [toast, setToast] = useState<Toast | null>(null);
+  const [focus, setFocus] = useState<{ eventId: string; start: string } | null>(null);
   const calRef = useRef<CalendarHandle>(null);
   const inputRef = useRef<InputHandle>(null);
-  const eventsRef = useRef<CalEvent[]>([]);
-  eventsRef.current = snap.events;
+  const chatRef = useRef<ChatHandle>(null);
+  const researchRef = useRef<ResearchHandle>(null);
+  const toastTimer = useRef(0);
 
-  const flash = useCallback((raw: string) => {
-    const msg = window.matchMedia('(max-width: 767px)').matches ? raw.replace(/Press Ctrl\+Z to undo\./, 'Tap ↶ to undo.') : raw;
-    setToast(msg);
-    window.setTimeout(() => setToast((t) => (t === msg ? null : t)), 4000);
+  const events = useMemo(() => snap?.events ?? [], [snap]);
+  const courses = grades.courses;
+  const people = useMemo(() => research.people.filter((o) => !o.hidden), [research]);
+
+  const flash = useCallback((text: string, undo?: UndoTarget) => {
+    window.clearTimeout(toastTimer.current);
+    const id = Date.now();
+    setToast({ id, text, undo });
+    toastTimer.current = window.setTimeout(() => setToast((t) => (t?.id === id ? null : t)), undo ? 8000 : 4000);
   }, []);
+
+  const undo = useCallback(
+    async (target: UndoTarget) => {
+      const label = target === 'events' ? snap?.undoLabel : target === 'grades' ? grades.undoLabel : research.undoLabel;
+      if (!label) return flash('Nothing to undo');
+      await (target === 'events' ? window.api.undo() : target === 'grades' ? window.api.undoGrades() : window.api.undoResearch());
+      flash('Undone');
+    },
+    [snap, grades, research, flash],
+  );
+
+  const adding = useAdding((ds) => {
+    setAdderOpen(false);
+    const first = [...ds].sort((a, b) => a.start.localeCompare(b.start))[0];
+    calRef.current?.goTo(first.allDay ? first.start : new Date(first.start));
+    flash(ds.length === 1 ? `Added “${first.title}” for ${fmtDay(first.start)}` : `Added ${ds.length} items`, 'events');
+  });
+  const { setText, setFiles } = adding;
 
   useEffect(() => {
     void window.api.listEvents().then(setSnap);
     void window.api.listGrades().then(setGrades);
-    void window.api.getSettings().then((s) => {
-      setSettings(s);
-      let welcomed = false;
-      try {
-        welcomed = localStorage.getItem('welcomed') === '1';
-        localStorage.setItem('welcomed', '1');
-      } catch {
-        /* ignore */
-      }
-      if (!s.hasApiKey && !welcomed) setSettingsOpen('first');
-    });
-    const offs = [
-      window.api.onEventsChanged(setSnap),
-      window.api.onGradesChanged(setGrades),
-      window.api.onSettingsChanged(setSettings),
-      window.api.onFocusEvent(({ eventId, start }) => {
-        const ev = eventsRef.current.find((e) => e.id === eventId);
-        if (!ev) return;
-        calRef.current?.goTo(ev.allDay ? start : new Date(start), 'timeGridDay');
-        setDialog({ event: ev, isNew: false, occurrence: { start, end: start, allDay: ev.allDay } });
-      }),
-    ];
+    void window.api.listResearch().then(setResearch);
+    void window.api.getSettings().then(setSettings);
+    const offs = [window.api.onEventsChanged(setSnap), window.api.onGradesChanged(setGrades), window.api.onResearchChanged(setResearch), window.api.onSettingsChanged(setSettings), window.api.onFocusEvent(setFocus)];
     return () => offs.forEach((off) => off());
   }, []);
+  useEffect(() => writeLocal('chatOpen', chat ? '1' : '0'), [chat]);
 
+  // A reminder was tapped. The app may still be loading, so wait until the events are here.
   useEffect(() => {
-    try {
-      localStorage.setItem('visiblePriorities', JSON.stringify([...visible]));
-    } catch {
-      /* ignore */
-    }
-  }, [visible]);
+    if (!focus || !snap) return;
+    setFocus(null);
+    const event = snap.events.find((e) => e.id === focus.eventId);
+    if (!event) return;
+    const length = Date.parse(event.end) - Date.parse(event.start);
+    const end = event.allDay ? DateTime.fromISO(focus.start).plus({ days: Math.round(length / 86_400_000) }).toISODate()! : new Date(Date.parse(focus.start) + length).toISOString();
+    setDialog({ event, isNew: false, occurrence: { key: `${event.id}@${focus.start}`, eventId: event.id, event, start: focus.start, end, allDay: event.allDay, done: event.rrule ? !!event.doneDates?.includes(focus.start) : !!event.done } });
+  }, [focus, snap]);
 
+  // Text, a screenshot or a PDF shared from another app on the phone.
+  const onShared = useRef<(s: SharedContent) => void>(() => undefined);
+  onShared.current = (s) => {
+    if (s.error) flash(s.error);
+    const files = s.files.map(sharedToFile);
+    if (!s.text && !files.length) return;
+    setSettingsTab(null);
+    setDialog(null);
+    setPerson(null);
+    if (view === 'research' && !chat) return researchRef.current?.add(s.text, files);
+    if (phone) setChat(false);
+    adding.dismiss();
+    adding.discard();
+    setText(s.text);
+    setFiles([]);
+    if (phone || view !== 'today') setAdderOpen(true);
+    // Once the box is on screen.
+    if (files.length) window.setTimeout(() => inputRef.current?.addFiles(files), 50);
+  };
+  useEffect(() => window.api.onShared((s) => onShared.current(s)), []);
+
+  const openAdder = useCallback(() => {
+    if (!phone && view === 'today') inputRef.current?.focus();
+    else setAdderOpen(true);
+  }, [phone, view]);
+
+  const busyOverlay = !!dialog || !!person || !!settingsTab || adderOpen;
+  // An old message shouldn't sit on top of something you just opened.
   useEffect(() => {
-    writeLocal('mainTab', mainTab);
-    writeLocal('showDeadlines', showDeadlines ? '1' : '0');
-  }, [mainTab, showDeadlines]);
-
-  const courseOptions = [...new Set([...grades.courses.map((c) => c.code || c.name), ...snap.events.map((e) => e.course ?? '')].filter(Boolean))].sort();
-
-  const undo = useCallback(async () => {
-    const label = snap.undoLabel;
-    if (!label) return;
-    await window.api.undo();
-    flash(`Undid ${label}`);
-  }, [snap.undoLabel, flash]);
-
+    if (busyOverlay) setToast(null);
+  }, [busyOverlay]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement;
-      const typing = /INPUT|TEXTAREA|SELECT/.test(target.tagName);
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey && !typing && !dialog) {
-        e.preventDefault();
-        void undo();
-      }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        inputRef.current?.focus();
-      }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n' && !dialog) {
-        e.preventDefault();
-        setDialog({ event: blankEvent(), isNew: true });
-      }
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || busyOverlay) return;
+      const key = e.key.toLowerCase();
+      const typing = /INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement).tagName);
+      if (key === 'z' && !typing) void undo(view === 'grades' ? 'grades' : view === 'research' ? 'research' : 'events');
+      else if (key === 'k') openAdder();
+      else if (key === 'n') setDialog({ event: blankEvent(), isNew: true });
+      else return;
+      e.preventDefault();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [undo, dialog]);
+  }, [undo, openAdder, busyOverlay, view]);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem('rightTab', rightTab);
-    } catch {
-      /* ignore */
-    }
-  }, [rightTab]);
+  // The phone's back button: close the assistant, then go to Today, then leave the app.
+  useBack(() => setView('today'), phone && view !== 'today');
+  useBack(() => setChat(false), phone && chat);
 
-  const submit = async () => {
-    const t = text.trim();
-    if (!t && !files.length) return;
-    setParsing(true);
-    setFailure(null);
-    setInfo(null);
-    try {
-      const res = await window.api.parse(t, files);
-      if (!res.ok) setFailure(res);
-      else if (res.drafts.length === 0) setInfo(res.noEventsMessage ?? 'No events found.');
-      else setDrafts(res.drafts);
-    } catch (e) {
-      setFailure({ ok: false, kind: 'unknown', error: (e as Error).message });
-    } finally {
-      setParsing(false);
-    }
+  const colorOf = useMemo(() => courseColorer(courses, events), [courses, events]);
+  const ctx = useMemo<AppContext>(
+    () => ({
+      settings,
+      hasKey: !!settings?.hasApiKey,
+      phone,
+      events,
+      courses,
+      tint: (c) => {
+        const n = colorOf(c);
+        return n === null ? 'cc' : `cc cc-${n}`;
+      },
+      flash,
+      open: (o) => setDialog({ event: o.event, isNew: false, occurrence: o }),
+      openSettings: (tab = 'ai') => setSettingsTab(tab),
+      plan: (o) => {
+        setChat(true);
+        const when = o.allDay ? DateTime.fromISO(o.start).toFormat('cccc, LLLL d') : DateTime.fromISO(o.start).setZone(TZ).toFormat("cccc, LLLL d 'at' h:mm a");
+        const what = kindOf(o.event) === 'deadline' ? 'due' : 'on';
+        chatRef.current?.send(`Plan study time for “${o.event.title}”${o.event.course ? ` (${o.event.course})` : ''}, ${what} ${when}.`);
+      },
+    }),
+    [settings, phone, events, courses, colorOf, flash],
+  );
+
+  const courseOptions = useMemo(() => [...new Set([...courses.map((c) => c.code || c.name), ...events.map((e) => e.course ?? '')].filter(Boolean))].sort(), [courses, events]);
+  const byHand = () => {
+    adding.dismiss();
+    setAdderOpen(false);
+    setDialog({ event: blankEvent({ title: adding.text.trim().slice(0, 200) }), isNew: true });
+  };
+  const addBox = (autoFocus: boolean) => (
+    <AddBox
+      adding={adding}
+      existing={events}
+      inputRef={inputRef}
+      autoFocus={autoFocus}
+      onManual={byHand}
+      onSettings={() => {
+        setAdderOpen(false);
+        setSettingsTab('ai');
+      }}
+    />
+  );
+  const newDeadline = () => {
+    const at = DateTime.now().setZone(TZ).plus({ days: 1 }).set({ hour: 23, minute: 59, second: 0, millisecond: 0 }).toUTC().toJSDate().toISOString();
+    setDialog({ event: blankEvent({ kind: 'deadline', start: at, end: at }), isNew: true });
   };
 
-  const approve = async (ds: DraftEvent[]) => {
-    if (!ds.length) return setDrafts([]);
-    await window.api.addEvents(ds);
-    setDrafts([]);
-    setText('');
-    setFiles([]);
-    const first = [...ds].sort((a, b) => a.start.localeCompare(b.start))[0];
-    calRef.current?.goTo(first.allDay ? first.start : new Date(first.start));
-    flash(`Added ${ds.length} item${ds.length === 1 ? '' : 's'}. Press Ctrl+Z to undo.`);
-  };
+  const expired = sync?.state === 'expired';
+  const syncText = expired ? 'Sync paused' : sync?.state === 'error' ? 'Sync problem' : sync?.state === 'needs-password' || sync?.state === 'wrong-password' ? 'Sync needs your password' : sync?.state === 'offline' ? 'Offline' : null;
+  const notices = (
+    <>
+      {expired && (
+        <div className="notice" role="status">
+          <span className="flex-1">Sync is paused because Google signed you out.</span>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              setSettingsTab('sync');
+              void window.api.syncConnect();
+            }}
+          >
+            Reconnect
+          </button>
+        </div>
+      )}
+      {settings && !settings.hasApiKey && (
+        <div className="notice">
+          <span className="flex-1">Add your API key so I can read what you type.</span>
+          <button type="button" className="btn" onClick={() => setSettingsTab('ai')}>
+            Add key
+          </button>
+        </div>
+      )}
+    </>
+  );
 
-  const addManually = () => {
-    setFailure(null);
-    setDialog({ event: blankEvent({ title: text.trim().slice(0, 200) }), isNew: true });
-  };
-
-  const openDeadlines = snap.events.filter((e) => kindOf(e) === 'deadline' && !e.done && (e.rrule || new Date(e.allDay ? e.end : e.start) >= new Date(Date.now() - 86_400_000 * 30))).length;
-
-  const openOcc = (o: Occurrence) => setDialog({ event: o.event, isNew: false, occurrence: { start: o.start, end: o.end, allDay: o.allDay } });
-
-  const reassess = async () => {
-    setReassessing(true);
-    try {
-      const r = await window.api.reassess();
-      if (r.ok) flash(`Re-assessed: ${r.changed} priorit${r.changed === 1 ? 'y' : 'ies'} changed${r.locked ? `, ${r.locked} user-set left alone` : ''}.`);
-      else flash(r.error ?? 'Could not re-assess.');
-    } finally {
-      setReassessing(false);
-    }
-  };
-
-  const importIcs = async () => {
-    setMenuOpen(false);
-    const r = await window.api.importIcs();
-    if (r.ok) flash(`Imported ${r.added} new, ${r.updated} updated${r.skipped ? `, ${r.skipped} skipped` : ''}.`);
-    else if (!r.canceled) flash(r.error ?? 'Import failed.');
-  };
-  const exportIcs = async () => {
-    setMenuOpen(false);
-    const r = await window.api.exportIcs();
-    if (r.ok) flash(`Exported ${r.count} events.`);
-  };
-
-  const toggle = (p: Priority) =>
-    setVisible((v) => {
-      const n = new Set(v);
-      if (n.has(p)) n.delete(p);
-      else n.add(p);
-      return n.size ? n : new Set(PRIORITIES);
-    });
+  const main = (
+    <main className="min-h-0 min-w-0 flex-1 overflow-y-auto" key={view}>
+      {!snap ? null : view === 'today' ? (
+        <TodayView composer={phone ? null : addBox(!busyOverlay && !chat)} notices={notices} people={people} onPerson={setPerson} onResearch={() => setView('research')} />
+      ) : view === 'calendar' ? (
+        <CalendarView
+          ref={calRef}
+          onCreate={(r) => setDialog({ event: r.allDay ? blankAllDay(r.startStr.slice(0, 10), r.endStr.slice(0, 10)) : blankEvent({ start: r.start.toISOString(), end: r.end.toISOString() }), isNew: true })}
+        />
+      ) : view === 'deadlines' ? (
+        <DeadlinesView onNew={newDeadline} />
+      ) : view === 'grades' ? (
+        <GradesView />
+      ) : (
+        <ResearchView ref={researchRef} people={people} onOpen={setPerson} />
+      )}
+    </main>
+  );
+  // Always mounted so the conversation survives closing the panel.
+  const chatPanel = <ChatPanel ref={chatRef} onClose={() => setChat(false)} />;
 
   return (
-    <div className="app-shell flex h-screen flex-col">
-      <header className={`border-b border-slate-200 bg-white pt-3 pb-3 dark:border-slate-800 dark:bg-slate-950 ${narrow ? 'max-h-[65vh] overflow-y-auto px-3' : 'px-4'}`}>
-        <div className="mb-2 flex items-center gap-3">
-          <h1 className="text-sm font-semibold tracking-tight">
-            <span className="text-indigo-600 dark:text-indigo-400">Say It,</span> Schedule It
-          </h1>
-          <div className="ml-auto flex items-center gap-1">
-            <button type="button" className="btn-ghost" disabled={!snap.undoLabel} onClick={undo} title={snap.undoLabel ? `Undo ${snap.undoLabel} (Ctrl+Z)` : 'Undo'} aria-label="Undo">
-              ↶ {narrow ? '' : snap.undoLabel ? `Undo ${snap.undoLabel}` : 'Undo'}
-            </button>
-            <button type="button" className="btn-ghost" onClick={() => setDialog({ event: blankEvent(), isNew: true })} title="Ctrl+N" aria-label="New event">
-              + {narrow ? '' : 'New'}
-            </button>
-            {!narrow && <div className="relative">
-              <button type="button" className="btn-ghost" aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen((m) => !m)}>
-                Calendar file ▾
-              </button>
-              {menuOpen && (
-                <div role="menu" className="absolute right-0 z-40 mt-1 w-48 rounded-lg border border-slate-200 bg-white p-1 shadow-lg dark:border-slate-700 dark:bg-slate-900" onMouseLeave={() => setMenuOpen(false)}>
-                  <button role="menuitem" type="button" className="menu-item" onClick={importIcs}>
-                    Import .ics…
-                  </button>
-                  <button role="menuitem" type="button" className="menu-item" onClick={exportIcs}>
-                    Export .ics…
-                  </button>
-                </div>
+    <Ctx.Provider value={ctx}>
+      <CoursesCtx.Provider value={courses}>
+        {phone ? (
+          <div className="app-shell flex h-screen flex-col">
+            <div className="flex shrink-0 items-center justify-end gap-0.5 px-2 pt-1">
+              {expired && view !== 'today' && (
+                <button type="button" className="link mr-auto pl-2 text-xs text-muted" onClick={() => setSettingsTab('sync')}>
+                  Sync paused
+                </button>
               )}
-            </div>}
-            <button type="button" className="btn-ghost" onClick={() => setSettingsOpen('normal')} aria-label="Settings" title="Settings">
-              ⚙ {narrow ? '' : 'Settings'}
-            </button>
-          </div>
-        </div>
-        <InputBar ref={inputRef} value={text} onChange={setText} onSubmit={submit} busy={parsing} autoFocus={!narrow} files={files} onFilesChange={setFiles} placeholder={narrow ? 'Type or snap a photo… e.g. "essay due Friday 11:59pm"' : undefined} />
-        {settings && !settings.hasApiKey && !failure && (
-          <p className="mt-1 text-xs text-slate-500">
-            AI parsing is off until you{' '}
-            <button type="button" className="link" onClick={() => setSettingsOpen('normal')}>
-              add an API key
-            </button>
-            . You can still add events with + New.
-          </p>
-        )}
-        {failure && (
-          <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-900 dark:border-red-500/40 dark:bg-red-500/10 dark:text-red-200" role="alert">
-            <span className="flex-1">⚠ {failure.error} Your text is still in the box.</span>
-            {(failure.kind === 'no-key' || failure.kind === 'auth') && (
-              <button type="button" className="btn" onClick={() => setSettingsOpen('normal')}>
-                Open Settings
+              <button type="button" className={`icon-btn ${view === 'research' ? 'text-ink' : ''}`} aria-label="Research" aria-current={view === 'research' ? 'page' : undefined} onClick={() => setView('research')}>
+                <Mail size={19} />
               </button>
-            )}
-            {failure.kind !== 'no-key' && (
-              <button type="button" className="btn" onClick={submit}>
-                Try again
+              <button type="button" className="icon-btn" aria-label="Assistant" onClick={() => setChat(true)}>
+                <MessageCircle size={19} />
               </button>
-            )}
-            <button type="button" className="btn" onClick={addManually}>
-              Add manually
-            </button>
-            <button type="button" className="btn-ghost" onClick={() => setFailure(null)} aria-label="Dismiss">
-              ✕
-            </button>
+              <button type="button" className="icon-btn" aria-label="Settings" onClick={() => setSettingsTab('ai')}>
+                <Settings size={19} />
+              </button>
+            </div>
+            {main}
+            <nav className="bottom-nav grid shrink-0 grid-cols-5 border-t border-line" aria-label="Pages">
+              {[VIEWS[0], VIEWS[1], null, VIEWS[2], VIEWS[3]].map((v) =>
+                v ? (
+                  <button key={v.id} type="button" aria-current={view === v.id ? 'page' : undefined} className={`flex flex-col items-center gap-1 py-2 text-[0.6875rem] ${view === v.id ? 'font-medium text-ink' : 'text-faint'}`} onClick={() => setView(v.id)}>
+                    <v.icon size={21} strokeWidth={view === v.id ? 2.2 : 1.8} />
+                    {v.short}
+                  </button>
+                ) : (
+                  <button key="add" type="button" className="grid place-items-center" aria-label="Add" onClick={() => setAdderOpen(true)}>
+                    <span className="grid size-11 place-items-center rounded-full bg-ink text-on-ink">
+                      <Plus size={22} />
+                    </span>
+                  </button>
+                ),
+              )}
+            </nav>
+            <div className={`app-shell fixed inset-0 z-40 bg-paper ${chat ? '' : 'hidden'}`}>{chatPanel}</div>
+          </div>
+        ) : (
+          <div className="app-shell flex h-screen">
+            <nav className="flex w-48 shrink-0 flex-col gap-0.5 border-r border-line px-3 py-4" aria-label="Pages">
+              <button type="button" className="btn-primary mb-3 justify-start px-2.5" onClick={openAdder} title="Ctrl+K">
+                <Plus size={17} /> Add
+              </button>
+              {VIEWS.map((v) => (
+                <button key={v.id} type="button" aria-current={view === v.id ? 'page' : undefined} className={`nav-item ${view === v.id ? 'nav-on' : ''}`} onClick={() => setView(v.id)}>
+                  <v.icon size={17} /> {v.label}
+                </button>
+              ))}
+              <div className="mt-auto grid gap-0.5">
+                {syncText && (
+                  <button type="button" className={`nav-item text-xs ${sync?.state === 'offline' ? '' : 'text-warn'}`} onClick={() => setSettingsTab('sync')}>
+                    {syncText}
+                  </button>
+                )}
+                <button type="button" aria-pressed={chat} className={`nav-item ${chat ? 'nav-on' : ''}`} onClick={() => setChat(!chat)}>
+                  <MessageCircle size={17} /> Assistant
+                </button>
+                <button type="button" className="nav-item" onClick={() => setSettingsTab('ai')}>
+                  <Settings size={17} /> Settings
+                </button>
+              </div>
+            </nav>
+            {main}
+            <aside className={`w-96 shrink-0 border-l border-line ${chat ? '' : 'hidden'}`}>{chatPanel}</aside>
           </div>
         )}
-        {info && (
-          <div className="mt-2 flex items-center gap-2 rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900" role="status">
-            <span className="flex-1">ⓘ {info}</span>
-            <button type="button" className="btn" onClick={addManually}>
-              Add manually
-            </button>
-            <button type="button" className="btn-ghost" onClick={() => setInfo(null)} aria-label="Dismiss">
-              ✕
-            </button>
-          </div>
-        )}
-        {drafts.length > 0 && (
-          <div className="mt-3">
-            <ConfirmPanel drafts={drafts} existing={snap.events} onApprove={approve} onDiscard={() => setDrafts([])} />
-          </div>
-        )}
-      </header>
 
-      <div className="flex min-h-0 flex-1">
-        <main className={`${shownMain ? 'flex' : 'hidden'} min-w-0 flex-1 flex-col ${narrow ? 'p-2' : 'p-3'}`}>
-          {!narrow && <div className="mb-2 flex flex-wrap items-center gap-1" role="tablist" aria-label="Views">
-            {(
-              [
-                ['calendar', '📅 Calendar'],
-                ['deadlines', `⏰ Deadlines${openDeadlines ? ` (${openDeadlines})` : ''}`],
-                ['grades', '🎓 Grades'],
-              ] as const
-            ).map(([t, label]) => (
-              <button key={t} type="button" role="tab" aria-selected={mainTab === t} className={`main-tab ${mainTab === t ? 'main-tab-on' : ''}`} onClick={() => setMainTab(t)}>
-                {label}
-              </button>
-            ))}
-          </div>}
-          {shownMain === 'deadlines' && (
-            <div className="min-h-0 flex-1">
-              <DeadlinesView
-                events={snap.events}
-                visible={visible}
-                sources={settings?.sources ?? []}
-                onOpen={openOcc}
-                onNew={() => {
-                  const d = new Date();
-                  d.setDate(d.getDate() + 1);
-                  d.setHours(23, 59, 0, 0);
-                  setDialog({ event: blankEvent({ kind: 'deadline', start: d.toISOString(), end: d.toISOString() }), isNew: true });
-                }}
-              />
-            </div>
-          )}
-          {shownMain === 'grades' && (
-            <div className="min-h-0 flex-1">
-              <GradesView courses={grades.courses} events={snap.events} undoLabel={grades.undoLabel} hasKey={!!settings?.hasApiKey} onOpenSettings={() => setSettingsOpen('normal')} flash={flash} />
-            </div>
-          )}
-          <div className={shownMain === 'calendar' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
-          <div className="mb-2 flex flex-wrap items-center gap-2 text-xs" role="group" aria-label="Filter by priority">
-            <span className="text-slate-500">Show:</span>
-            {PRIORITIES.map((p) => (
-              <button key={p} type="button" aria-pressed={visible.has(p)} className={`chip chip-${p.toLowerCase()} ${visible.has(p) ? '' : 'chip-off'}`} onClick={() => toggle(p)}>
-                {PRIORITY_META[p].icon} {p}
-              </button>
-            ))}
-            <button type="button" aria-pressed={showDeadlines} className={`chip chip-low ${showDeadlines ? '' : 'chip-off'}`} onClick={() => setShowDeadlines((s) => !s)} title="Show deadlines on the calendar too">
-              ⏰ Deadlines
-            </button>
-            {!narrow && <span className="ml-auto text-slate-400">{TZ} · {DateTime.now().setZone(TZ).toFormat('ZZZZ')}</span>}
-          </div>
-          <div className="min-h-0 flex-1">
-            <CalendarView
-              ref={calRef}
-              events={snap.events}
-              visible={visible}
-              showDeadlines={showDeadlines}
-              compact={narrow}
-              onOpen={openOcc}
-              onMoved={(m) => flash(`${m}. Press Ctrl+Z to undo.`)}
-              onCreate={(r) => {
-                if (r.allDay) setDialog({ event: blankAllDay(r.startStr.slice(0, 10), r.endStr.slice(0, 10)), isNew: true });
-                else setDialog({ event: blankEvent({ start: r.start.toISOString(), end: r.end.toISOString() }), isNew: true });
-              }}
-            />
-          </div>
-          </div>
-        </main>
         <datalist id="course-options">
           {courseOptions.map((c) => (
             <option key={c} value={c} />
           ))}
         </datalist>
-        <div className={`${!shownSide ? 'hidden' : narrow ? 'flex flex-1' : rightTab === 'plan' ? 'flex w-[26rem]' : 'flex w-80'} min-w-0 shrink-0 flex-col border-l border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950`}>
-          {!narrow && <div className="flex gap-1 px-3 pt-3" role="tablist">
-            {(['upcoming', 'plan'] as const).map((t) => (
-              <button
-                key={t}
-                type="button"
-                role="tab"
-                aria-selected={rightTab === t}
-                className={`rounded-md px-3 py-1 text-sm font-semibold ${rightTab === t ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300' : 'text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800'}`}
-                onClick={() => setRightTab(t)}
-              >
-                {t === 'upcoming' ? 'Upcoming' : '💬 Plan with AI'}
+
+        {adderOpen && (
+          <Modal title="Add" bare wide onClose={() => setAdderOpen(false)}>
+            {addBox(true)}
+            <div className="mt-2 flex justify-between px-1 pb-[env(safe-area-inset-bottom)] text-xs text-muted">
+              <span>Type it, paste it, or attach a photo or PDF</span>
+              <button type="button" className="link" onClick={byHand}>
+                Add by hand
               </button>
-            ))}
-          </div>}
-          <div className="min-h-0 flex-1">
-            {/* Both stay mounted so the chat keeps its history when you switch tabs. */}
-            <div className={shownSide === 'upcoming' ? 'h-full' : 'hidden'}>
-              <Agenda events={snap.events} visible={visible} onOpen={openOcc} onReassess={reassess} reassessing={reassessing} canReassess={!!settings?.hasApiKey} />
             </div>
-            <div className={shownSide === 'plan' ? 'h-full' : 'hidden'}>
-              <ChatPanel existing={snap.events} hasKey={!!settings?.hasApiKey} onOpenSettings={() => setSettingsOpen('normal')} />
-            </div>
+          </Modal>
+        )}
+        {dialog && <EventDialog key={dialog.event.id + (dialog.occurrence?.start ?? '')} event={dialog.event} isNew={dialog.isNew} occurrence={dialog.occurrence} onClose={() => setDialog(null)} />}
+        {person && <PersonDialog key={person.id} person={person} onClose={() => setPerson(null)} />}
+        {settingsTab && settings && <SettingsDialog key={settingsTab} settings={settings} tab={settingsTab} onClose={() => setSettingsTab(null)} />}
+        {toast && (
+          <div className="fixed bottom-6 left-1/2 z-60 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-4 rounded-xl bg-ink px-4 py-2.5 text-on-ink shadow-lg shadow-black/20 max-md:bottom-24" role="status">
+            <span className="truncate">{toast.text}</span>
+            {toast.undo && (
+              <button type="button" className="font-medium underline underline-offset-3" onClick={() => void undo(toast.undo!)}>
+                Undo
+              </button>
+            )}
           </div>
-        </div>
-      </div>
-
-      {narrow && (
-        <nav className="bottom-nav grid grid-cols-5 border-t border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950" aria-label="Views">
-          {(
-            [
-              ['upcoming', '🗓️', 'Upcoming'],
-              ['calendar', '📅', 'Calendar'],
-              ['deadlines', '⏰', openDeadlines ? `Due (${openDeadlines})` : 'Due'],
-              ['grades', '🎓', 'Grades'],
-              ['plan', '💬', 'Plan'],
-            ] as const
-          ).map(([t, icon, label]) => (
-            <button key={t} type="button" aria-current={phoneTab === t ? 'page' : undefined} className={`flex flex-col items-center gap-0.5 py-2 text-[11px] font-medium ${phoneTab === t ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-500'}`} onClick={() => setPhoneTab(t)}>
-              <span className="text-lg leading-none" aria-hidden>
-                {icon}
-              </span>
-              {label}
-            </button>
-          ))}
-        </nav>
-      )}
-
-      {dialog && <EventDialog key={dialog.event.id} event={dialog.event} isNew={dialog.isNew} occurrence={dialog.occurrence} onClose={() => setDialog(null)} />}
-      {settingsOpen && settings && <SettingsDialog settings={settings} firstRun={settingsOpen === 'first'} onClose={() => setSettingsOpen(false)} />}
-      {toast && (
-        <div className="toast fixed bottom-4 left-1/2 z-50 -translate-x-1/2 rounded-lg bg-slate-900 px-4 py-2 text-sm text-white shadow-lg dark:bg-slate-100 dark:text-slate-900" role="status">
-          {toast}
-        </div>
-      )}
-    </div>
+        )}
+      </CoursesCtx.Provider>
+    </Ctx.Provider>
   );
-}
-
-function readLocal<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
-  try {
-    const v = localStorage.getItem(key) as T | null;
-    return v && allowed.includes(v) ? v : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-function writeLocal(key: string, value: string): void {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    /* ignore */
-  }
-}
-
-type PhoneTab = 'upcoming' | 'calendar' | 'deadlines' | 'grades' | 'plan';
-const PHONE_TABS = ['upcoming', 'calendar', 'deadlines', 'grades', 'plan'] as const;
-
-/** Phone-sized screens get a bottom tab bar instead of the sidebar. */
-function useNarrow(): boolean {
-  const q = '(max-width: 767px)';
-  const [narrow, setNarrow] = useState(() => typeof window !== 'undefined' && window.matchMedia(q).matches);
-  useEffect(() => {
-    const m = window.matchMedia(q);
-    const on = () => setNarrow(m.matches);
-    m.addEventListener('change', on);
-    return () => m.removeEventListener('change', on);
-  }, []);
-  return narrow;
 }

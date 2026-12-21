@@ -41,7 +41,7 @@ export function isAppUrl(url: string): boolean {
   return url.startsWith('file://');
 }
 
-const bg = () => (nativeTheme.shouldUseDarkColors ? '#0b0f17' : '#f8fafc');
+const bg = () => (nativeTheme.shouldUseDarkColors ? '#161615' : '#fbfbfa');
 
 function boundsVisible(b: { x?: number; y?: number; width: number; height: number }): boolean {
   if (b.x === undefined || b.y === undefined) return false;

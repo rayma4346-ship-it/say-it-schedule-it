@@ -36,11 +36,28 @@ export function fmtWhen(o: { start: string; end: string; allDay: boolean }): str
   return `${s.toFormat('ccc LLL d')} · ${fmtTimeRange(o)}`;
 }
 
+/** "Today", "Tomorrow", then "Wednesday, Dec 23". */
 export function dayLabel(date: string): string {
   const d = DateTime.fromISO(date, { zone: TZ });
-  const today = DateTime.now().setZone(TZ).startOf('day');
-  const diff = Math.round(d.diff(today, 'days').days);
-  if (diff === 0) return `Today · ${d.toFormat('ccc LLL d')}`;
-  if (diff === 1) return `Tomorrow · ${d.toFormat('ccc LLL d')}`;
-  return d.toFormat('cccc · LLL d');
+  const diff = Math.round(d.diff(DateTime.now().setZone(TZ).startOf('day'), 'days').days);
+  return diff === 0 ? 'Today' : diff === 1 ? 'Tomorrow' : d.toFormat('cccc, LLL d');
+}
+
+export const fmtTime = (iso: string): string => DateTime.fromISO(iso).setZone(TZ).toFormat('h:mm a');
+
+/** "Dec 18" (with the year only when it could be mistaken). */
+export function fmtDay(date: string): string {
+  const d = DateTime.fromISO(date).setZone(TZ);
+  return d.toFormat(Math.abs(d.diffNow('days').days) < 300 ? 'LLL d' : 'LLL d, yyyy');
+}
+
+/** The moment something is due; without a time, the end of that day. */
+export function dueAt(o: { start: string; allDay: boolean }): DateTime {
+  return o.allDay ? DateTime.fromISO(o.start, { zone: TZ }).endOf('day') : DateTime.fromISO(o.start).setZone(TZ);
+}
+
+/** "today", "tomorrow", "in 12 days", "3 days ago" by calendar day. */
+export function daysAway(date: string): string {
+  const n = Math.round(DateTime.fromISO(date).setZone(TZ).startOf('day').diff(DateTime.now().setZone(TZ).startOf('day'), 'days').days);
+  return n === 0 ? 'today' : n === 1 ? 'tomorrow' : n === -1 ? 'yesterday' : n > 0 ? `in ${n} days` : `${-n} days ago`;
 }

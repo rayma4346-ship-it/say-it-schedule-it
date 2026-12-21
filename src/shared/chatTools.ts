@@ -8,6 +8,14 @@ export const ListEventsInput = z.object({
   end_date: z.string().describe('Last day to include, YYYY-MM-DD (local), at most 62 days after start_date'),
 });
 
+export const FindFreeTimeInput = z.object({
+  start_date: z.string().describe('First day to search, YYYY-MM-DD (local)'),
+  end_date: z.string().describe('Last day to search, YYYY-MM-DD (local), at most 31 days after start_date'),
+  min_minutes: z.number().describe('Shortest useful gap in minutes, e.g. 60'),
+  day_start: z.string().describe('Earliest time to use each day, HH:mm, usually 09:00'),
+  day_end: z.string().describe('Latest time to use each day, HH:mm, usually 21:30'),
+});
+
 export const ProposeNewEventsInput = z.object({
   summary: z.string().describe('One short line describing what you are proposing, shown on the approval card'),
   events: z.array(AiEventSchema).min(1).max(40),
@@ -44,7 +52,7 @@ export const CHAT_TOOLS = [
   {
     name: 'list_events',
     description:
-      "Look up the user's calendar between two dates (inclusive). Returns each occurrence with its id, kind (event = something to attend; deadline = something due, with done true/false), title, course, local date and times (for a deadline, start_time is the due time), priority, whether the priority is user-set, location, whether it repeats, and where it came from (e.g. Brightspace). Check the calendar before giving advice about specific days.",
+      "Look up the user's calendar between two dates (inclusive). Returns each occurrence with its id, kind (event = something to attend; deadline = something due, with done true/false), title, course, local date and times (for a deadline, start_time is the due time), priority, whether the priority is user-set, location, whether it repeats, how much it is worth (worth_percent of the final course grade, when known), and where it came from (e.g. Brightspace). Check the calendar before giving advice about specific days.",
     input_schema: jsonSchema(ListEventsInput),
   },
   {
@@ -52,6 +60,12 @@ export const CHAT_TOOLS = [
     description:
       "Get the student's courses with grade weights, graded items, current weighted average, letter grade (if the syllabus has a scale), percent of the course graded so far, and the average needed on the remaining work to reach their target. Use it for questions about grades or for deciding which course needs the most study time.",
     input_schema: jsonSchema(GetGradesInput),
+  },
+  {
+    name: 'find_free_time',
+    description:
+      'List the open gaps in the calendar between two dates, within the hours you give. Always use this before proposing study sessions, and only place sessions inside the gaps it returns.',
+    input_schema: jsonSchema(FindFreeTimeInput),
   },
   {
     name: 'propose_new_events',

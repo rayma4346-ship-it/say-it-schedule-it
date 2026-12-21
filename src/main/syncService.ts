@@ -1,5 +1,5 @@
 import { app, net, Notification, powerMonitor } from 'electron';
-import type { CalEvent, CalendarSource, NotionDatabaseInfo } from '../shared/types';
+import type { CalEvent, CalendarSource, Course, NotionDatabaseInfo } from '../shared/types';
 import { importIcs } from '../shared/ics';
 import { normalizeFeedUrl, planSync, prepareIncoming } from '../shared/sync';
 import { databaseTitle, notionPageToEvent, pickDateProperty, type NotionDatabase, type NotionPage } from '../shared/notion';
@@ -36,7 +36,7 @@ export class SyncService {
     private store: EventStore,
     private settings: SettingsStore,
     private notionToken: SecretStore,
-    private deps: { apiKey: () => string | null; rubric: () => string; onChanged: () => void; onNotificationClick: () => void },
+    private deps: { apiKey: () => string | null; rubric: () => string; courses: () => Course[]; onChanged: () => void; onNotificationClick: () => void },
   ) {}
 
   start(): void {
@@ -100,7 +100,7 @@ export class SyncService {
     if (!key) return;
     for (let i = 0; i < adds.length; i += 60) {
       const batch = adds.slice(i, i + 60);
-      const r = await reassessPriorities(batch, key, this.deps.rubric(), new Date(), tz);
+      const r = await reassessPriorities(batch, key, this.deps.rubric(), new Date(), tz, this.deps.courses());
       if (!r.ok) return;
       const byId = new Map(r.data.items.map((x) => [x.id, x]));
       for (const e of batch) {
@@ -159,22 +159,25 @@ export class SyncService {
     const dateProp = pickDateProperty(db.properties);
     if (!dateProp) throw new Error(`"${databaseTitle(db)}" has no date property.`);
     const nowIso = new Date().toISOString();
-    const events: CalEvent[] = [];
+    const pages = await this.queryNotion(dbId, { property: dateProp, date: { is_not_empty: true } });
+    return pages.map((p) => notionPageToEvent(p, dateProp, source, tz, nowIso)).filter((e): e is CalEvent => !!e);
+  }
+
+  /** Every page of a database (up to 2,000). */
+  async queryNotion(databaseId: string, filter?: object): Promise<NotionPage[]> {
+    const out: NotionPage[] = [];
     let cursor: string | undefined;
     for (let page = 0; page < 20; page++) {
-      const r = await this.notionPost<{ results: NotionPage[]; has_more: boolean; next_cursor: string | null }>(`/databases/${encodeURIComponent(dbId)}/query`, {
+      const r = await this.notionPost<{ results: NotionPage[]; has_more: boolean; next_cursor: string | null }>(`/databases/${encodeURIComponent(databaseId)}/query`, {
         page_size: 100,
-        filter: { property: dateProp, date: { is_not_empty: true } },
+        ...(filter ? { filter } : {}),
         ...(cursor ? { start_cursor: cursor } : {}),
       });
-      for (const p of r.results) {
-        const e = notionPageToEvent(p, dateProp, source, tz, nowIso);
-        if (e) events.push(e);
-      }
+      out.push(...r.results);
       if (!r.has_more || !r.next_cursor) break;
       cursor = r.next_cursor;
     }
-    return events;
+    return out;
   }
 
   /** Check a Notion key works before saving it. */

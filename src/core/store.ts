@@ -134,11 +134,20 @@ export class EventStore {
     return this.commit(e.priority !== prev.priority ? 'priority change' : label, changes);
   }
 
-  setDone(id: string, done: boolean): EventsSnapshot {
+  /** Mark a deadline done. For a repeating one, pass the occurrence so only that one is marked. */
+  setDone(id: string, done: boolean, occurrenceStart?: string): EventsSnapshot {
     const prev = this.events.get(id);
     if (!prev) throw new Error('Event not found');
     const changes: Change[] = [];
-    this.put({ ...prev, done, updatedAt: new Date().toISOString() }, changes);
+    let next: CalEvent = { ...prev, done };
+    if (prev.rrule && occurrenceStart) {
+      const key = prev.allDay ? occurrenceStart : normalizeInstant(occurrenceStart);
+      const dates = new Set(prev.doneDates ?? []);
+      if (done) dates.add(key);
+      else dates.delete(key);
+      next = { ...prev, done: false, doneDates: [...dates].sort() };
+    }
+    this.put({ ...next, updatedAt: new Date().toISOString() }, changes);
     return this.commit(done ? `mark "${prev.title}" done` : `mark "${prev.title}" not done`, changes);
   }
 

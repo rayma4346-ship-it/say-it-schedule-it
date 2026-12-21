@@ -117,11 +117,12 @@ export function expandEvent(event: CalEvent, rangeStart: Date, rangeEnd: Date, v
   const vz = viewZone ?? tz;
   const out: Occurrence[] = [];
   const exdates = new Set(event.exdates.map((x) => (event.allDay ? x : normalizeInstant(x))));
+  const doneDates = new Set(event.rrule ? (event.doneDates ?? []) : []);
   const push = (start: string, end: string) => {
     if (exdates.has(start)) return;
     const b = occurrenceBounds({ start, end, allDay: event.allDay }, vz);
     if (b.start < rangeEnd && b.end > rangeStart) {
-      out.push({ key: `${event.id}::${start}`, eventId: event.id, start, end, allDay: event.allDay, event });
+      out.push({ key: `${event.id}::${start}`, eventId: event.id, start, end, allDay: event.allDay, done: !!event.done || doneDates.has(start), event });
     }
   };
 

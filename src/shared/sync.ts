@@ -86,6 +86,8 @@ export function planSync(existing: CalEvent[], incoming: CalEvent[], sourceId: s
           // Your classification, done-state and course stay as you set them.
           kind: cur.kind ?? inc.kind,
           ...(cur.done !== undefined ? { done: cur.done } : {}),
+          ...(cur.doneDates ? { doneDates: cur.doneDates } : {}),
+          ...(cur.gradeCategoryId ? { gradeCategoryId: cur.gradeCategoryId } : {}),
           ...(cur.course ? { course: cur.course } : {}),
           createdAt: cur.createdAt,
           updatedAt: now.toISOString(),

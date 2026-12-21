@@ -1,15 +1,16 @@
-import { useState, type KeyboardEvent } from 'react';
+import { useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { Priority, PublicSettings, ReminderLeadTimes } from '../../../shared/types';
 import { DEFAULT_SETTINGS } from '../../../shared/types';
+import { useApp, type SettingsTab } from '../lib/app';
 import { Modal } from './Modal';
 import { SourcesSection } from './SourcesSection';
 import { SyncSection } from './SyncSection';
 
-export function leadsToText(mins: number[]): string {
+function leadsToText(mins: number[]): string {
   return mins.map((m) => (m === 0 ? '0' : m % 1440 === 0 ? `${m / 1440}d` : m % 60 === 0 ? `${m / 60}h` : `${m}m`)).join(', ');
 }
 
-export function textToLeads(s: string): number[] | null {
+function textToLeads(s: string): number[] | null {
   const parts = s.split(/[,\s]+/).filter(Boolean);
   const out: number[] = [];
   for (const p of parts) {
@@ -39,198 +40,227 @@ function acceleratorFromEvent(e: KeyboardEvent): string | null {
   k = map[k] ?? k;
   return [...mods, k].join('+');
 }
+const prettyKeys = (acc: string) => acc.replace('CommandOrControl', 'Ctrl').replace('Super', 'Win').split('+').join(' + ');
 
-export function SettingsDialog({ settings, onClose, firstRun }: { settings: PublicSettings; onClose: () => void; firstRun?: boolean }) {
-  const phone = settings.platform === 'android' || settings.platform === 'web';
-  const [key, setKey] = useState('');
-  const [keyMsg, setKeyMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [hotkey, setHotkey] = useState(settings.hotkey);
-  const [hotkeyMsg, setHotkeyMsg] = useState<string | null>(null);
-  const [leads, setLeads] = useState<Record<Priority, string>>({
-    High: leadsToText(settings.reminderLeadTimes.High),
-    Medium: leadsToText(settings.reminderLeadTimes.Medium),
-    Low: leadsToText(settings.reminderLeadTimes.Low),
-  });
-  const [leadErr, setLeadErr] = useState<string | null>(null);
-  const [allDayTime, setAllDayTime] = useState(settings.allDayReminderTime);
+const TABS: readonly (readonly [SettingsTab, string])[] = [
+  ['ai', 'AI'],
+  ['sync', 'Sync'],
+  ['calendars', 'Calendars'],
+  ['reminders', 'Reminders'],
+  ['general', 'General'],
+];
 
-  const saveKey = async () => {
-    const r = await window.api.setApiKey(key);
-    if (r.ok) {
-      setKey('');
-      setKeyMsg({ ok: true, text: 'Saved (encrypted). Checking it…' });
-      const t = await window.api.testApiKey();
-      setKeyMsg(t.ok ? { ok: true, text: 'Key saved and working.' } : { ok: false, text: `Saved, but the test failed: ${t.error}` });
-    } else setKeyMsg({ ok: false, text: r.error ?? 'Could not save the key.' });
-  };
-
-  const saveHotkey = async (acc: string) => {
-    setHotkey(acc);
-    const r = await window.api.updateSettings({ hotkey: acc });
-    setHotkeyMsg(r.ok ? 'Shortcut updated.' : (r.error ?? 'Could not set shortcut.'));
-    if (!r.ok) setHotkey(r.settings.hotkey);
-  };
-
-  const saveLeads = async () => {
-    const parsed: Partial<ReminderLeadTimes> = {};
-    for (const p of ['High', 'Medium', 'Low'] as Priority[]) {
-      const v = textToLeads(leads[p]);
-      if (!v) return setLeadErr(`Couldn't read the ${p} lead times. Use values like "1d, 1h, 15m".`);
-      parsed[p] = v;
-    }
-    setLeadErr(null);
-    await window.api.updateSettings({ reminderLeadTimes: parsed as ReminderLeadTimes, allDayReminderTime: allDayTime });
-    setLeadErr('Saved.');
-  };
-
+export function SettingsDialog({ settings, tab: initial, onClose }: { settings: PublicSettings; tab: SettingsTab; onClose: () => void }) {
+  const [tab, setTab] = useState(initial);
   return (
-    <Modal title="Settings" onClose={onClose} wide footer={<button type="button" className="btn-primary" onClick={onClose}>Done</button>}>
-      <div className="grid gap-6 text-sm">
-        <section className="grid gap-2">
-          <h3 className="font-semibold">Anthropic API key</h3>
-          {firstRun && !settings.hasApiKey && <p className="rounded-md bg-indigo-50 p-2 text-indigo-900 dark:bg-indigo-500/15 dark:text-indigo-200">Welcome! Paste your API key to turn on AI parsing. Everything else works without it.</p>}
-          <p className="text-slate-600 dark:text-slate-300">
-            Status:{' '}
-            {settings.apiKeySource === 'stored' ? (
-              <strong className="text-emerald-700 dark:text-emerald-400">key saved</strong>
-            ) : settings.apiKeySource === 'env' ? (
-              <strong className="text-emerald-700 dark:text-emerald-400">using ANTHROPIC_API_KEY from the environment</strong>
-            ) : (
-              <strong>no key</strong>
+    <Modal title="Settings" onClose={onClose} wide>
+      <div className="flex gap-6 max-sm:flex-col max-sm:gap-4">
+        <nav className="no-bar flex shrink-0 gap-0.5 max-sm:-mx-5 max-sm:overflow-x-auto max-sm:px-5 sm:w-32 sm:flex-col" aria-label="Settings sections">
+          {TABS.filter(([t]) => t !== 'general' || !isPhone(settings)).map(([t, label]) => (
+            <button key={t} type="button" aria-current={tab === t ? 'page' : undefined} className={`nav-item max-sm:w-auto ${tab === t ? 'nav-on' : ''}`} onClick={() => setTab(t)}>
+              {label}
+            </button>
+          ))}
+        </nav>
+        <div className="min-h-80 min-w-0 flex-1 sm:pt-1">
+          {tab === 'ai' && <AiSettings settings={settings} />}
+          {tab === 'sync' && <SyncSection settings={settings} />}
+          {tab === 'calendars' && <SourcesSection settings={settings} />}
+          {tab === 'reminders' && <ReminderSettings settings={settings} />}
+          {tab === 'general' && <GeneralSettings settings={settings} />}
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function Part({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="grid justify-items-start gap-2 [&>.input]:justify-self-stretch">
+      <h3 className="font-medium">{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+const isPhone = (s: PublicSettings) => s.platform === 'android' || s.platform === 'web';
+
+function AiSettings({ settings }: { settings: PublicSettings }) {
+  const phone = isPhone(settings);
+  const [key, setKey] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const run = async (fn: () => Promise<{ ok: boolean; text: string }>) => {
+    setBusy(true);
+    try {
+      setMsg(await fn());
+    } finally {
+      setBusy(false);
+    }
+  };
+  const save = () =>
+    run(async () => {
+      const r = await window.api.setApiKey(key);
+      if (!r.ok) return { ok: false, text: r.error ?? "Couldn't save the key." };
+      setKey('');
+      const t = await window.api.testApiKey();
+      return t.ok ? { ok: true, text: 'Saved, and it works.' } : { ok: false, text: `Saved, but Claude didn't accept it: ${t.error}` };
+    });
+  return (
+    <div className="grid gap-7">
+      <Part title="Anthropic API key">
+        <p className="text-muted">
+          {settings.apiKeySource === 'stored'
+            ? `A key is saved on this ${phone ? 'phone' : 'computer'}, encrypted.`
+            : settings.apiKeySource === 'env'
+              ? 'Using the ANTHROPIC_API_KEY environment variable.'
+              : 'Needed for reading text, photos and syllabi, and for the assistant. Make one at console.anthropic.com under API Keys.'}
+        </p>
+        {!settings.encryptionAvailable && <p className="text-warn">Secure storage isn't available on this system, so a key can't be saved. Unlock your keyring, or start the app with ANTHROPIC_API_KEY set.</p>}
+        <form
+          className="flex w-full gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (key && !busy) void save();
+          }}
+        >
+          <input type="password" className="input" placeholder={settings.hasApiKey ? 'Paste a new key to replace it' : 'sk-ant-…'} value={key} onChange={(e) => setKey(e.target.value)} autoComplete="off" spellCheck={false} aria-label="API key" data-autofocus />
+          <button type="submit" className="btn-primary" disabled={!key || busy}>
+            Save
+          </button>
+        </form>
+        {settings.hasApiKey && (
+          <div className="-ml-2 flex">
+            <button type="button" className="btn-quiet" disabled={busy} onClick={() => void run(async () => { const t = await window.api.testApiKey(); return t.ok ? { ok: true, text: 'The key works.' } : { ok: false, text: t.error ?? "The key didn't work." }; })}>
+              Test
+            </button>
+            {settings.apiKeySource === 'stored' && (
+              <button type="button" className="btn-quiet" disabled={busy} onClick={() => void run(async () => (await window.api.clearApiKey(), { ok: true, text: 'Key removed.' }))}>
+                Remove
+              </button>
             )}
-            {settings.encryptionAvailable && <> · saved keys are encrypted with {settings.encryptionBackend}{phone ? '' : " and only used by the app's background process"}</>}. Get a key at console.anthropic.com → API Keys.
-          </p>
-          {!settings.encryptionAvailable && (
-            <p className="badge-check">Secure storage isn't available on this system, so keys can't be saved. Install/unlock a keyring, or launch the app with ANTHROPIC_API_KEY set.</p>
-          )}
-          <div className="flex gap-2">
-            <input
-              type="password"
-              className="input flex-1"
-              placeholder="sk-ant-…"
-              value={key}
-              onChange={(e) => setKey(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && key && saveKey()}
-              autoComplete="off"
-              spellCheck={false}
-              autoFocus={firstRun}
-            />
-            <button type="button" className="btn-primary" disabled={!key} onClick={saveKey}>
-              Save
-            </button>
           </div>
-          <div className="flex gap-2">
-            <button type="button" className="btn" disabled={!settings.hasApiKey} onClick={async () => { const t = await window.api.testApiKey(); setKeyMsg(t.ok ? { ok: true, text: 'Key works.' } : { ok: false, text: t.error ?? 'Test failed' }); }}>
-              Test key
-            </button>
-            <button type="button" className="btn" disabled={settings.apiKeySource !== 'stored'} onClick={async () => { await window.api.clearApiKey(); setKeyMsg({ ok: true, text: 'Key removed.' }); }}>
-              Remove key
-            </button>
-          </div>
-          {keyMsg && <p className={keyMsg.ok ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-600'}>{keyMsg.text}</p>}
-          <p className="text-xs text-slate-500">Models: {settings.model} for reading text and images · {settings.chatModel} for planning chats</p>
-        </section>
-
-        <SyncSection settings={settings} />
-
-        {phone ? (
-          <section className="grid gap-1">
-            <h3 className="font-semibold">Brightspace, Notion and the priority rubric</h3>
-            <p className="text-slate-600 dark:text-slate-300">Set these up in the computer app. Due dates from Brightspace and Notion reach your phone through sync.</p>
-          </section>
-        ) : (
-          <SourcesSection settings={settings} />
         )}
-
-        {!phone && (
-        <section className="grid gap-2">
-          <h3 className="font-semibold">Quick-add shortcut</h3>
-          <div className="flex items-center gap-2">
-            <input
-              className="input w-72 font-mono"
-              value={hotkey}
-              readOnly
-              aria-label="Press a key combination"
-              onKeyDown={(e) => {
-                e.preventDefault();
-                const acc = acceleratorFromEvent(e);
-                if (acc) void saveHotkey(acc);
-              }}
-            />
-            <button type="button" className="btn" onClick={() => saveHotkey(DEFAULT_SETTINGS.hotkey)}>
+        {msg && <p className={msg.ok ? 'text-good' : 'text-alert'}>{msg.text}</p>}
+        <p className="text-xs text-muted">Only what you type, attach or ask about is sent to Claude. Model: {settings.model}.</p>
+      </Part>
+      {!phone && (
+        <Part title="How priorities are chosen">
+          <p className="text-muted">The AI follows a text file you can edit. Changes apply to the next thing you add.</p>
+          <div className="flex gap-2">
+            <button type="button" className="btn" onClick={() => void window.api.openRubric()}>
+              Open the file
+            </button>
+            <button type="button" className="btn-quiet" onClick={() => void run(async () => (await window.api.resetRubric(), { ok: true, text: 'The priority file is back to the default.' }))}>
               Reset
             </button>
           </div>
-          <p className="text-xs text-slate-500">Click the box and press a combination (with Ctrl, Alt or Shift). {settings.hotkeyRegistered ? '' : '⚠ The current shortcut is not active (another app may be using it).'}</p>
-          {hotkeyMsg && <p className="text-xs">{hotkeyMsg}</p>}
-        </section>
-        )}
+        </Part>
+      )}
+    </div>
+  );
+}
 
-        <section className="grid gap-2">
-          <h3 className="font-semibold">Reminders</h3>
-          <label className="flex items-center gap-2">
-            <input type="checkbox" checked={settings.notificationsEnabled} onChange={(e) => window.api.updateSettings({ notificationsEnabled: e.target.checked })} />
-            {phone ? 'Show reminder notifications' : 'Show desktop notifications (works while the app is in the tray)'}
-          </label>
-          <div className="grid grid-cols-[6rem_1fr] items-center gap-2">
-            {(['High', 'Medium', 'Low'] as Priority[]).map((p) => (
-              <label key={p} className="contents">
-                <span>{p}</span>
-                <input className="input" value={leads[p]} placeholder="none" onChange={(e) => setLeads({ ...leads, [p]: e.target.value })} />
-              </label>
-            ))}
-            <span>All-day items</span>
-            <label className="flex items-center gap-2">
-              remind relative to <input type="time" className="input w-auto" value={allDayTime} onChange={(e) => setAllDayTime(e.target.value)} /> on the day
+function ReminderSettings({ settings }: { settings: PublicSettings }) {
+  const [leads, setLeads] = useState<Record<Priority, string>>({ High: leadsToText(settings.reminderLeadTimes.High), Medium: leadsToText(settings.reminderLeadTimes.Medium), Low: leadsToText(settings.reminderLeadTimes.Low) });
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const save = async (p: Priority) => {
+    const v = textToLeads(leads[p]);
+    if (!v) return setMsg({ ok: false, text: `I couldn't read “${leads[p]}”. Write times like 1d, 2h or 15m.` });
+    setMsg(null);
+    await window.api.updateSettings({ reminderLeadTimes: { ...settings.reminderLeadTimes, [p]: v } as ReminderLeadTimes });
+  };
+  return (
+    <div className="grid gap-7">
+      <label className="flex items-center gap-2.5">
+        <input type="checkbox" checked={settings.notificationsEnabled} onChange={(e) => void window.api.updateSettings({ notificationsEnabled: e.target.checked })} />
+        Remind me before things start or are due
+      </label>
+      <Part title="How long before">
+        <p className="text-muted">For example “1d, 1h” gives two reminders. Leave a box empty for none.</p>
+        <div className="grid w-full grid-cols-3 gap-3">
+          {(['High', 'Medium', 'Low'] as Priority[]).map((p) => (
+            <label key={p} className="field">
+              <span className="label">{p} priority</span>
+              <input className="input" value={leads[p]} placeholder="None" onChange={(e) => setLeads({ ...leads, [p]: e.target.value })} onBlur={() => void save(p)} />
             </label>
-          </div>
-          <div className="flex items-center gap-2">
-            <button type="button" className="btn" onClick={saveLeads}>
-              Save reminder times
-            </button>
-            <span className="text-xs text-slate-500">Lead times before start, e.g. "1d, 1h" or "15m". Leave empty for none.</span>
-          </div>
-          {leadErr && <p className="text-xs">{leadErr}</p>}
-        </section>
+          ))}
+        </div>
+        <label className="mt-1 flex items-center gap-2 text-muted">
+          All-day items count from
+          <input type="time" className="input w-auto" defaultValue={settings.allDayReminderTime} onBlur={(e) => e.target.value && void window.api.updateSettings({ allDayReminderTime: e.target.value })} />
+        </label>
+        {msg && <p className={msg.ok ? 'text-good' : 'text-alert'}>{msg.text}</p>}
+      </Part>
+    </div>
+  );
+}
 
-        {!phone && (
-        <section className="grid gap-2">
-          <h3 className="font-semibold">Startup</h3>
-          <label className="flex items-center gap-2">
-            <input type="checkbox" checked={settings.launchAtLogin} disabled={settings.platform === 'linux'} onChange={(e) => window.api.updateSettings({ launchAtLogin: e.target.checked })} />
-            Launch at login (starts in the tray){settings.platform === 'linux' ? ' - not supported on Linux' : ''}
-          </label>
-        </section>
-        )}
-
-        {!phone && (
-        <section className="grid gap-2">
-          <h3 className="font-semibold">Priority rubric</h3>
-          <p className="text-slate-600 dark:text-slate-300">The AI follows this file when it assigns priorities. Edits apply to the next thing you type.</p>
-          <code className="block overflow-x-auto rounded bg-slate-100 p-2 text-xs dark:bg-slate-800">{settings.rubricPath}</code>
-          <div className="flex gap-2">
-            <button type="button" className="btn" onClick={() => window.api.openRubric()}>
-              Open rubric file
+/** Computer only: none of this exists on the phone. */
+function GeneralSettings({ settings }: { settings: PublicSettings }) {
+  const { flash } = useApp();
+  const [hotkeyErr, setHotkeyErr] = useState<string | null>(null);
+  const saveHotkey = async (hotkey: string) => {
+    const r = await window.api.updateSettings({ hotkey });
+    setHotkeyErr(r.ok ? null : (r.error ?? "Couldn't use that shortcut."));
+  };
+  const importIcs = async () => {
+    const r = await window.api.importIcs();
+    if (r.ok) flash([`Imported ${r.added}`, r.updated && `updated ${r.updated}`, r.skipped && `skipped ${r.skipped}`].filter(Boolean).join(', '), 'events');
+    else if (!r.canceled) flash(r.error ?? "Couldn't import that file.");
+  };
+  const exportIcs = async () => {
+    const r = await window.api.exportIcs();
+    if (r.ok) flash(`Exported ${r.count} items`);
+    else if (!r.canceled) flash(r.error ?? "Couldn't export.");
+  };
+  return (
+    <div className="grid gap-7">
+      <Part title="Quick add from anywhere">
+        <div className="flex items-center gap-2">
+          <input
+            className="input w-56"
+            value={prettyKeys(settings.hotkey)}
+            readOnly
+            aria-label="Shortcut: press a new key combination"
+            onKeyDown={(e) => {
+              if (e.key === 'Tab') return;
+              e.preventDefault();
+              const acc = acceleratorFromEvent(e);
+              if (acc) void saveHotkey(acc);
+            }}
+          />
+          {settings.hotkey !== DEFAULT_SETTINGS.hotkey && (
+            <button type="button" className="btn-quiet" onClick={() => void saveHotkey(DEFAULT_SETTINGS.hotkey)}>
+              Reset
             </button>
-            <button type="button" className="btn" onClick={() => window.api.resetRubric()}>
-              Reset to default
-            </button>
-          </div>
-        </section>
-        )}
-
-        {!phone && (
-        <section className="grid gap-2">
-          <h3 className="font-semibold">Your data</h3>
-          <p className="text-slate-600 dark:text-slate-300">All events stay on this computer (time zone {settings.timeZone}). Only the text you type is sent to the Claude API for parsing.</p>
-          <div>
-            <button type="button" className="btn" onClick={() => window.api.openDataFolder()}>
-              Open data folder
-            </button>
-          </div>
-        </section>
-        )}
-      </div>
-    </Modal>
+          )}
+        </div>
+        <p className={hotkeyErr || !settings.hotkeyRegistered ? 'text-alert' : 'text-xs text-muted'}>
+          {hotkeyErr ?? (settings.hotkeyRegistered ? 'Click the box and press the keys you want.' : 'Another app is using this shortcut. Click the box and press different keys.')}
+        </p>
+      </Part>
+      <label className="flex items-center gap-2.5">
+        <input type="checkbox" checked={settings.launchAtLogin} disabled={settings.platform === 'linux'} onChange={(e) => void window.api.updateSettings({ launchAtLogin: e.target.checked })} />
+        Start with the computer, so reminders always work
+      </label>
+      <Part title="Calendar files">
+        <p className="text-muted">Bring in or save an .ics file, which other calendar apps can read.</p>
+        <div className="flex gap-2">
+          <button type="button" className="btn" onClick={() => void importIcs()}>
+            Import
+          </button>
+          <button type="button" className="btn" onClick={() => void exportIcs()}>
+            Export
+          </button>
+        </div>
+      </Part>
+      <Part title="Your data">
+        <p className="text-muted">Everything is stored on this computer. Times are in {settings.timeZone.replace(/_/g, ' ')}.</p>
+        <button type="button" className="btn" onClick={() => void window.api.openDataFolder()}>
+          Open the folder
+        </button>
+      </Part>
+    </div>
   );
 }

@@ -1,5 +1,6 @@
 import { buildDateContext } from './dates';
-import type { CalEvent } from './types';
+import type { CalEvent, Course } from './types';
+import { worthLabel, worthOf } from './worth';
 
 /** Fixed instructions. The editable priority rubric is appended to these. */
 export const BASE_INSTRUCTIONS = `You turn plain-English text into calendar events and deadlines for a personal calendar app (mostly used for school).
@@ -55,6 +56,7 @@ How to work:
 - Use list_events to look at the calendar before giving advice that depends on what is already scheduled. Don't guess what is on the calendar.
 - Items are either events (things to attend) or deadlines (things due; ignore ones marked done). Use get_grades for questions about grades, and to weigh which course needs the most attention (low current grade, heavy remaining weight).
 - To add, move, re-prioritise or delete anything, call propose_new_events or propose_event_changes. Nothing changes until the user clicks Apply on the card, so say "I've suggested..." rather than "I've added...". Messages starting with [app note] tell you what the user applied or dismissed.
+- When asked to plan study time for something: look it up with list_events, call find_free_time from today until it is due, then propose sessions with propose_new_events in one card. Scale the total to what it is worth (roughly 1-3 hours for small items, 6-12 hours for a big exam or essay, less if little time is left). Use 1-2 hour sessions spread over different days, finishing before the due time. Title them "Study: <item>" (or "Work on: <item>" for assignments), kind "event", with the same course.
 - Keep plans realistic: leave breaks and meals, don't schedule study blocks over existing events or late at night unless asked, and prefer several shorter sessions before an exam over one long one.
 - Never invent assignments, exams or due dates. If something is unclear, ask a short question.
 - Images or PDFs may be attached (syllabi, screenshots). Read them carefully; propose their dated items as events.
@@ -68,8 +70,14 @@ ${cleaned}
 </priority_rubric>`;
 }
 
-export function buildReassessMessage(events: CalEvent[], now: Date, tz: string): string {
-  const list = events.map((e) => ({ id: e.id, title: e.title, start: e.start, allDay: e.allDay, location: e.location, notes: e.notes.slice(0, 200), currentPriority: e.priority }));
+/** What an item counts for, so priorities reflect the syllabus. */
+function worthNote(e: CalEvent, courses: Course[]): { worth?: string } {
+  const w = worthOf(e, courses);
+  return w ? { worth: `${worthLabel(w)} of the final grade in ${w.course.code || w.course.name}` } : {};
+}
+
+export function buildReassessMessage(events: CalEvent[], now: Date, tz: string, courses: Course[] = []): string {
+  const list = events.map((e) => ({ id: e.id, title: e.title, start: e.start, allDay: e.allDay, location: e.location, notes: e.notes.slice(0, 200), currentPriority: e.priority, ...worthNote(e, courses) }));
   return `${buildDateContext(now, tz)}\n\nRe-assess the priority of each item below using the rubric, taking into account how soon each one is. Return one entry per id.\n\n<items>\n${JSON.stringify(list, null, 1)}\n</items>`;
 }
 

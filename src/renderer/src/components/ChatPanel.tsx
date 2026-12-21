@@ -1,9 +1,11 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
-import type { Attachment, CalEvent, ChatProposal } from '../../../shared/types';
+import { forwardRef, Fragment, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from 'react';
+import { Check, Paperclip, Plus, X } from 'lucide-react';
+import type { Attachment, ChatProposal } from '../../../shared/types';
 import { conflictsForDrafts } from '../../../shared/conflicts';
 import { InputBar, type InputHandle } from './InputBar';
-import { PriorityBadge } from './PriorityBadge';
-import { fmtItemWhen, fmtWhen } from '../lib/format';
+import { HighMark, Warn } from './ui';
+import { useApp } from '../lib/app';
+import { fmtItemWhen } from '../lib/format';
 import { TZ } from '../lib/form';
 
 type ProposalState = 'pending' | 'applying' | 'applied' | 'dismissed';
@@ -11,7 +13,12 @@ type Item =
   | { role: 'user'; text: string; files: string[] }
   | { role: 'assistant'; text: string; tools: string[]; proposals: { p: ChatProposal; state: ProposalState }[]; error?: string; done: boolean };
 
-const STARTERS = ['What should I focus on this week?', 'Plan study sessions for my next exam', 'Am I overloaded anywhere in the next two weeks?'];
+const STARTERS = ['What should I focus on this week?', 'Plan study time for my next exam', 'Am I overloaded in the next two weeks?'];
+
+export interface ChatHandle {
+  send: (text: string) => void;
+  focus: () => void;
+}
 
 /** Tiny, safe markdown: paragraphs, bullet/numbered lists, **bold**. React escapes everything else. */
 function renderText(text: string): ReactNode {
@@ -57,81 +64,82 @@ function renderText(text: string): ReactNode {
   return blocks;
 }
 
-function ProposalCard({ p, state, existing, onApply, onDismiss }: { p: ChatProposal; state: ProposalState; existing: CalEvent[]; onApply: () => void; onDismiss: () => void }) {
-  const conflicts = p.adds.length ? conflictsForDrafts(p.adds.map((d) => ({ ...d, createdAt: '', updatedAt: '' })), existing, TZ) : [];
+/** What the assistant wants to change. Nothing happens until you say so. */
+function ProposalCard({ p, state, onApply, onDismiss }: { p: ChatProposal; state: ProposalState; onApply: () => void; onDismiss: () => void }) {
+  const { events, tint } = useApp();
+  const pending = state === 'pending' || state === 'applying';
+  const conflicts = pending && p.adds.length ? conflictsForDrafts(p.adds.map((d) => ({ ...d, createdAt: '', updatedAt: '' })), events, TZ) : [];
   const count = p.adds.length + p.updates.length + p.deletes.length;
   return (
-    <div className="mt-2 rounded-lg border border-indigo-200 bg-indigo-50/60 p-2.5 text-sm dark:border-indigo-500/30 dark:bg-indigo-500/10">
-      <div className="mb-1.5 font-semibold">💡 {p.summary}</div>
-      <ul className="grid gap-1.5">
+    <div className="mt-3 rounded-xl border border-line bg-surface p-3.5">
+      <p className="font-medium">{p.summary}</p>
+      <ul className="mt-2.5 grid gap-2.5">
         {p.adds.map((d) => (
-          <li key={d.id} className="flex items-start gap-2">
-            <span className="mt-0.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400">ADD</span>
-            <PriorityBadge priority={d.priority} reason={d.priorityReason} compact />
-            <div className="min-w-0">
-              <div className="font-medium">{d.title}</div>
-              <div className="text-xs text-slate-600 dark:text-slate-300">
-                {d.kind === 'deadline' ? '⏰ ' : ''}
-                {fmtItemWhen(d)}
-              </div>
-              {d.flags.filter((f) => f.level === 'check').map((f, i) => (
-                <div key={i} className="badge-check mt-0.5">⚠ {f.message}</div>
-              ))}
-            </div>
-          </li>
+          <Change key={d.id} tint={tint(d.course)} label="Add">
+            <span className="font-medium">
+              {d.title}
+              <HighMark priority={d.priority} reason={d.priorityReason} />
+            </span>
+            <span className="block text-xs text-muted">{fmtItemWhen(d)}</span>
+            {d.flags.filter((f) => f.level === 'check').map((f, i) => (
+              <Warn key={i}>{f.message}</Warn>
+            ))}
+          </Change>
         ))}
         {p.updates.map((u) => (
-          <li key={u.after.id} className="flex items-start gap-2">
-            <span className="mt-0.5 text-xs font-semibold text-sky-700 dark:text-sky-400">MOVE</span>
-            <PriorityBadge priority={u.after.priority} reason={u.after.priorityReason} compact />
-            <div className="min-w-0">
-              <div className="font-medium">{u.after.title}</div>
-              <div className="text-xs text-slate-500 line-through">{fmtWhen(u.before)}</div>
-              <div className="text-xs text-slate-700 dark:text-slate-200">→ {fmtWhen(u.after)}</div>
-              <div className="text-xs text-slate-500">{u.reason}</div>
-            </div>
-          </li>
+          <Change key={u.after.id} tint={tint(u.after.course)} label="Change">
+            <span className="font-medium">{u.after.title}</span>
+            {fmtItemWhen(u.before) !== fmtItemWhen(u.after) && <span className="block text-xs text-faint line-through">{fmtItemWhen(u.before)}</span>}
+            <span className="block text-xs text-muted">{fmtItemWhen(u.after)}</span>
+            {u.reason && <span className="block text-xs text-muted">{u.reason}</span>}
+          </Change>
         ))}
         {p.deletes.map((d) => (
-          <li key={d.event.id} className="flex items-start gap-2">
-            <span className="mt-0.5 text-xs font-semibold text-red-700 dark:text-red-400">DELETE</span>
-            <div className="min-w-0">
-              <div className="font-medium line-through">{d.event.title}</div>
-              <div className="text-xs text-slate-500">
-                {fmtWhen(d.event)} · {d.reason}
-              </div>
-            </div>
-          </li>
+          <Change key={d.event.id} tint={tint(d.event.course)} label="Delete">
+            <span className="font-medium line-through">{d.event.title}</span>
+            <span className="block text-xs text-muted">{[fmtItemWhen(d.event), d.reason].filter(Boolean).join(' · ')}</span>
+          </Change>
         ))}
       </ul>
-      {conflicts.length > 0 && state === 'pending' && (
-        <ul className="mt-1.5 grid gap-1">
+      {conflicts.length > 0 && (
+        <div className="mt-2.5 grid gap-1">
           {conflicts.slice(0, 3).map((c, i) => (
-            <li key={i} className="badge-conflict">
-              ⚠ {c.message}
-            </li>
+            <Warn key={i}>{c.message}</Warn>
           ))}
-        </ul>
+        </div>
       )}
-      <div className="mt-2 flex items-center gap-2">
-        {state === 'pending' || state === 'applying' ? (
+      <div className="mt-3 flex items-center gap-2">
+        {pending ? (
           <>
             <button type="button" className="btn-primary" onClick={onApply} disabled={state === 'applying'}>
-              Apply {count > 1 ? `all ${count}` : ''}
+              {count > 1 ? `Apply all ${count}` : 'Apply'}
             </button>
-            <button type="button" className="btn" onClick={onDismiss} disabled={state === 'applying'}>
+            <button type="button" className="btn-quiet" onClick={onDismiss} disabled={state === 'applying'}>
               Dismiss
             </button>
           </>
         ) : (
-          <span className="text-xs font-medium text-slate-500">{state === 'applied' ? '✓ Applied (Ctrl+Z to undo)' : 'Dismissed'}</span>
+          <span className="flex items-center gap-1.5 text-xs text-muted">
+            {state === 'applied' && <Check size={13} />} {state === 'applied' ? 'Applied' : 'Dismissed'}
+          </span>
         )}
       </div>
     </div>
   );
 }
 
-export function ChatPanel({ existing, hasKey, onOpenSettings }: { existing: CalEvent[]; hasKey: boolean; onOpenSettings: () => void }) {
+function Change({ tint, label, children }: { tint: string; label: string; children: ReactNode }) {
+  return (
+    <li className={`flex gap-2.5 ${tint}`}>
+      <span className="bar h-auto self-stretch" />
+      <div className="min-w-0 flex-1">{children}</div>
+      <span className="text-xs text-faint">{label}</span>
+    </li>
+  );
+}
+
+export const ChatPanel = forwardRef<ChatHandle, { onClose: () => void }>(function ChatPanel({ onClose }, ref) {
+  const { hasKey, openSettings, flash } = useApp();
   const [items, setItems] = useState<Item[]>([]);
   const [text, setText] = useState('');
   const [files, setFiles] = useState<Attachment[]>([]);
@@ -163,11 +171,13 @@ export function ChatPanel({ existing, hasKey, onOpenSettings }: { existing: CalE
 
   const send = async (override?: string) => {
     const t = (override ?? text).trim();
-    if ((!t && !files.length) || busy) return;
-    const sentFiles = files;
+    const sentFiles = override ? [] : files;
+    if ((!t && !sentFiles.length) || busy) return;
     setItems((xs) => [...xs, { role: 'user', text: t, files: sentFiles.map((f) => f.name) }, { role: 'assistant', text: '', tools: [], proposals: [], done: false }]);
-    setText('');
-    setFiles([]);
+    if (!override) {
+      setText('');
+      setFiles([]);
+    }
     setBusy(true);
     try {
       await window.api.chatSend(t, sentFiles);
@@ -180,6 +190,11 @@ export function ChatPanel({ existing, hasKey, onOpenSettings }: { existing: CalE
       setBusy(false);
     }
   };
+  useImperativeHandle(ref, () => ({
+    // While an answer is still coming in, leave the question in the box instead of losing it.
+    send: (t) => (busy ? setText(t) : void send(t)),
+    focus: () => input.current?.focus(),
+  }));
 
   const setProposalState = (id: string, state: ProposalState) =>
     setItems((xs) => xs.map((it) => (it.role === 'assistant' ? { ...it, proposals: it.proposals.map((x) => (x.p.id === id ? { ...x, state } : x)) } : it)));
@@ -190,8 +205,10 @@ export function ChatPanel({ existing, hasKey, onOpenSettings }: { existing: CalE
       await window.api.applyProposal(p.adds, p.updates.map((u) => u.after), p.deletes.map((d) => d.event.id), `planner: ${p.summary.slice(0, 60)}`);
       setProposalState(p.id, 'applied');
       void window.api.chatNote(p.id, 'applied');
+      flash('Calendar updated', 'events');
     } catch {
       setProposalState(p.id, 'pending');
+      flash("Couldn't apply that.");
     }
   };
 
@@ -203,85 +220,72 @@ export function ChatPanel({ existing, hasKey, onOpenSettings }: { existing: CalE
   const reset = () => {
     void window.api.chatReset();
     setItems([]);
-    setBusy(false);
     input.current?.focus();
   };
 
   return (
-    <div className="flex h-full flex-col" aria-label="Plan with AI">
-      <div className="flex items-center justify-between px-3 pt-1 pb-2 text-xs text-slate-500">
-        <span>Sees your calendar · changes need your OK</span>
+    <div className="flex h-full flex-col" aria-label="Assistant">
+      <div className="flex items-center gap-1 px-4 pt-3 pb-1">
+        <h2 className="mr-auto font-semibold">Assistant</h2>
         {items.length > 0 && (
-          <button type="button" className="btn-ghost py-0.5 text-xs" onClick={reset} disabled={busy}>
-            New chat
+          <button type="button" className="icon-btn" onClick={reset} disabled={busy} aria-label="New chat" title="New chat">
+            <Plus size={17} />
           </button>
         )}
+        <button type="button" className="icon-btn" onClick={onClose} aria-label="Close assistant" title="Close">
+          <X size={17} />
+        </button>
       </div>
-      <div ref={scroller} className="flex-1 overflow-y-auto px-3 pb-3 text-sm">
+      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto px-4 pb-3">
         {items.length === 0 && (
-          <div className="mt-2 grid gap-2">
-            <p className="text-slate-600 dark:text-slate-300">Ask me to plan your week, spread out study time, or sort out a busy day. You can also attach a syllabus or a screenshot.</p>
-            {!hasKey && (
-              <p className="badge-check">
-                Add your API key in{' '}
-                <button type="button" className="link" onClick={onOpenSettings}>
-                  Settings
-                </button>{' '}
-                to use the planner.
-              </p>
-            )}
-            {STARTERS.map((s) => (
-              <button key={s} type="button" className="btn justify-start text-left text-xs" onClick={() => void send(s)} disabled={!hasKey || busy}>
-                {s}
+          <div className="mt-2 grid justify-items-start gap-2">
+            <p className="mb-1 text-muted">I can see your calendar and suggest changes. Nothing changes until you approve it.</p>
+            {hasKey ? (
+              STARTERS.map((s) => (
+                <button key={s} type="button" className="pill text-left whitespace-normal" onClick={() => void send(s)} disabled={busy}>
+                  {s}
+                </button>
+              ))
+            ) : (
+              <button type="button" className="btn" onClick={() => openSettings('ai')}>
+                Add your API key to start
               </button>
-            ))}
+            )}
           </div>
         )}
         {items.map((it, i) =>
           it.role === 'user' ? (
-            <div key={i} className="my-2 ml-8 rounded-lg bg-indigo-600 px-3 py-2 text-white">
-              {it.text && <div className="whitespace-pre-wrap">{it.text}</div>}
-              {it.files.length > 0 && <div className="mt-1 text-xs opacity-80">📎 {it.files.join(', ')}</div>}
+            <div key={i} className="mt-5 ml-auto w-fit max-w-[85%] rounded-2xl rounded-br-md bg-hover px-3.5 py-2">
+              {it.text && <div className="break-words whitespace-pre-wrap">{it.text}</div>}
+              {it.files.length > 0 && (
+                <div className="mt-1 flex items-center gap-1 text-xs text-muted">
+                  <Paperclip size={12} /> {it.files.join(', ')}
+                </div>
+              )}
             </div>
           ) : (
-            <div key={i} className="my-2 mr-2">
-              {it.tools.map((t, j) => (
-                <div key={j} className="text-xs text-slate-500">
-                  🔎 {t}
-                </div>
-              ))}
-              {it.text && <div className="leading-relaxed">{renderText(it.text)}</div>}
-              {!it.text && !it.done && !it.error && (
-                <div className="flex items-center gap-2 text-xs text-slate-500">
-                  <span className="spinner border-slate-400/40 border-t-slate-500" /> Thinking…
+            <div key={i} className="mt-3">
+              {it.text && <div className="leading-relaxed break-words">{renderText(it.text)}</div>}
+              {!it.done && !it.error && (
+                <div className="mt-1 flex items-center gap-2 text-xs text-muted">
+                  <span className="spinner size-3" /> {it.tools.at(-1) ?? 'Thinking'}…
                 </div>
               )}
               {it.proposals.map(({ p, state }) => (
-                <ProposalCard key={p.id} p={p} state={state} existing={existing} onApply={() => void apply(p)} onDismiss={() => dismiss(p)} />
+                <ProposalCard key={p.id} p={p} state={state} onApply={() => void apply(p)} onDismiss={() => dismiss(p)} />
               ))}
               {it.error && (
-                <div className="mt-1 rounded-md bg-red-50 p-2 text-xs text-red-900 dark:bg-red-500/10 dark:text-red-200" role="alert">
-                  ⚠ {it.error}
+                <div className="notice notice-alert mt-2" role="alert">
+                  {it.error}
                 </div>
               )}
             </div>
           ),
         )}
       </div>
-      <div className="border-t border-slate-200 p-2 dark:border-slate-800">
-        <InputBar
-          ref={input}
-          value={text}
-          onChange={setText}
-          onSubmit={() => void send()}
-          busy={busy}
-          files={files}
-          onFilesChange={setFiles}
-          submitLabel="Send"
-          onStop={() => void window.api.chatStop()}
-          placeholder="Ask about your schedule…"
-        />
+      <div className="p-3">
+        <InputBar ref={input} slim value={text} onChange={setText} onSubmit={() => void send()} busy={busy} files={files} onFilesChange={setFiles} submitLabel="Send" onStop={() => void window.api.chatStop()} placeholder="Ask about your schedule" />
       </div>
     </div>
   );
-}
+});

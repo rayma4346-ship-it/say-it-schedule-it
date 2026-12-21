@@ -1,150 +1,135 @@
-import { useEffect, useMemo, useState } from 'react';
-import { DateTime } from 'luxon';
-import { kindOf, type CalEvent, type CalendarSource, type Occurrence, type Priority } from '../../../shared/types';
+import { useMemo, useState } from 'react';
+import { ChevronRight, Ellipsis, Plus, Sparkles } from 'lucide-react';
+import { kindOf, type Occurrence } from '../../../shared/types';
 import { comparePriority } from '../../../shared/priority';
 import { expandAll } from '../../../shared/recurrence';
+import { useApp, useNow } from '../lib/app';
 import { TZ } from '../lib/form';
-import { fmtCountdown, fmtDue } from '../lib/format';
-import { PriorityBadge } from './PriorityBadge';
+import { daysAway, dueAt, fmtDay, fmtTime } from '../lib/format';
+import { ItemRow } from './ItemRow';
+import { overdue } from './TodayView';
+import { Empty, Menu } from './ui';
 
-interface Props {
-  events: CalEvent[];
-  visible: Set<Priority>;
-  sources: CalendarSource[];
-  onOpen: (o: Occurrence) => void;
-  onNew: () => void;
-}
+const GROUPS = ['Overdue', 'Today', 'Tomorrow', 'This week', 'Later'] as const;
+type Group = (typeof GROUPS)[number];
 
-type Group = 'Overdue' | 'Today' | 'Tomorrow' | 'Next 7 days' | 'Later' | 'Done';
-const GROUPS: Group[] = ['Overdue', 'Today', 'Tomorrow', 'Next 7 days', 'Later', 'Done'];
-
-/** Moment a deadline is due (all-day = end of that day). */
-function dueAt(o: Occurrence): DateTime {
-  return o.allDay ? DateTime.fromISO(o.start, { zone: TZ }).endOf('day') : DateTime.fromISO(o.start).setZone(TZ);
-}
-
-export function DeadlinesView({ events, visible, sources, onOpen, onNew }: Props) {
-  const [now, setNow] = useState(() => DateTime.now().setZone(TZ));
-  const [course, setCourse] = useState<string>('all');
+export function DeadlinesView({ onNew }: { onNew: () => void }) {
+  const { events, tint, hasKey, flash } = useApp();
+  const now = useNow();
+  const [picked, setPicked] = useState<string>('all');
   const [showDone, setShowDone] = useState(false);
-  useEffect(() => {
-    const t = setInterval(() => setNow(DateTime.now().setZone(TZ)), 60_000);
-    return () => clearInterval(t);
-  }, []);
+  const [checking, setChecking] = useState(false);
 
   const deadlines = useMemo(() => events.filter((e) => kindOf(e) === 'deadline'), [events]);
   const courses = useMemo(() => [...new Set(deadlines.map((e) => e.course).filter((c): c is string => !!c))].sort(), [deadlines]);
-  const sourceName = useMemo(() => new Map(sources.map((s) => [s.id, s.name])), [sources]);
+  const course = picked !== 'all' && !courses.includes(picked) ? 'all' : picked;
 
-  const groups = useMemo(() => {
-    const from = now.minus({ days: 60 }).toJSDate();
-    const to = now.plus({ days: 365 }).toJSDate();
-    const occs = expandAll(
-      deadlines.filter((e) => visible.has(e.priority) && (course === 'all' || (course === 'none' ? !e.course : e.course === course))),
-      from,
-      to,
-      TZ,
-    );
+  const { groups, done, open } = useMemo(() => {
     const today = now.startOf('day');
-    const out = new Map<Group, Occurrence[]>(GROUPS.map((g) => [g, []]));
-    for (const o of occs) {
-      const due = dueAt(o);
-      if (o.event.done) {
-        if (due > now.minus({ days: 30 })) out.get('Done')!.push(o);
-        continue;
+    const occs = expandAll(deadlines.filter((e) => course === 'all' || e.course === course), now.minus({ days: 60 }).toJSDate(), now.plus({ days: 365 }).toJSDate(), TZ);
+    const groups = new Map<Group, Occurrence[]>(GROUPS.map((g) => [g, []]));
+    groups.set('Overdue', overdue(occs, now));
+    // A weekly deadline would fill "Later" with the whole year: show its next three.
+    const repeats = new Map<string, number>();
+    for (const o of occs.filter((x) => !x.done && dueAt(x) >= now).sort((a, b) => dueAt(a).toMillis() - dueAt(b).toMillis() || comparePriority(a.event.priority, b.event.priority))) {
+      if (o.event.rrule) {
+        const n = (repeats.get(o.eventId) ?? 0) + 1;
+        repeats.set(o.eventId, n);
+        if (n > 3) continue;
       }
-      const g: Group =
-        due < now ? 'Overdue' : due.hasSame(today, 'day') ? 'Today' : due.hasSame(today.plus({ days: 1 }), 'day') ? 'Tomorrow' : due < today.plus({ days: 8 }) ? 'Next 7 days' : 'Later';
-      out.get(g)!.push(o);
+      const due = dueAt(o);
+      groups.get(due.hasSame(today, 'day') ? 'Today' : due.hasSame(today.plus({ days: 1 }), 'day') ? 'Tomorrow' : due < today.plus({ days: 7 }) ? 'This week' : 'Later')!.push(o);
     }
-    for (const [g, list] of out) {
-      list.sort((a, b) => (g === 'Done' ? dueAt(b).toMillis() - dueAt(a).toMillis() : dueAt(a).toMillis() - dueAt(b).toMillis() || comparePriority(a.event.priority, b.event.priority)));
-    }
-    return out;
-  }, [deadlines, visible, course, now]);
+    const done = occs.filter((o) => o.done && dueAt(o) > now.minus({ days: 30 })).sort((a, b) => dueAt(b).toMillis() - dueAt(a).toMillis());
+    return { groups, done, open: GROUPS.reduce((n, g) => n + groups.get(g)!.length, 0) };
+  }, [deadlines, course, now]);
 
-  const open = GROUPS.filter((g) => g !== 'Done').reduce((n, g) => n + groups.get(g)!.length, 0);
+  const recheck = async () => {
+    setChecking(true);
+    try {
+      const r = await window.api.reassess();
+      if (r.ok) flash(r.changed ? `Changed ${r.changed} ${r.changed === 1 ? 'priority' : 'priorities'}` : 'Priorities still look right', r.changed ? 'events' : undefined);
+      else flash(r.error ?? "Couldn't check priorities.");
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const when = (g: Group, o: Occurrence) => {
+    if (g === 'Today' || g === 'Tomorrow') return o.allDay ? 'Any time' : fmtTime(o.start);
+    if (g === 'This week') return dueAt(o).toFormat('ccc');
+    return fmtDay(o.start);
+  };
 
   return (
-    <div className="flex h-full flex-col">
-      <div className="mb-3 flex flex-wrap items-center gap-2">
-        <h2 className="text-lg font-semibold">Deadlines</h2>
-        <span className="text-sm text-slate-500">{open} to do</span>
-        <select className="input ml-auto w-auto py-1 text-sm" value={course} onChange={(e) => setCourse(e.target.value)} aria-label="Filter by course">
-          <option value="all">All courses</option>
-          {courses.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-          <option value="none">No course</option>
-        </select>
-        <button type="button" className="btn-primary" onClick={onNew}>
-          + Add deadline
+    <div className="page">
+      <header className="mb-4 flex items-center gap-1">
+        <h1 className="page-title mr-auto">Deadlines</h1>
+        <button type="button" className="icon-btn" onClick={onNew} aria-label="New deadline" title="New deadline">
+          <Plus size={18} />
         </button>
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto pr-1">
-        {open === 0 && !groups.get('Done')!.length && (
-          <div className="mt-8 text-center text-sm text-slate-500">
-            <p className="mb-1 text-base font-medium text-slate-700 dark:text-slate-200">No deadlines yet 🎉</p>
-            <p>Type something like "lab report due Friday 11:59pm", paste a screenshot of Brightspace, import a syllabus in Grades, or connect Brightspace in Settings.</p>
-          </div>
-        )}
+        <Menu icon={checking ? <span className="spinner" /> : <Ellipsis size={18} />} label="More">
+          {(close) => (
+            <button
+              type="button"
+              className="menu-item"
+              disabled={!hasKey || checking}
+              onClick={() => {
+                close();
+                void recheck();
+              }}
+            >
+              <Sparkles size={15} className="text-muted" /> Re-check priorities with AI
+            </button>
+          )}
+        </Menu>
+      </header>
+
+      {courses.length > 1 && (
+        <div className="no-bar -mx-4 mb-6 flex gap-1.5 overflow-x-auto px-4 md:mx-0 md:flex-wrap md:px-0" role="group" aria-label="Filter by course">
+          <button type="button" aria-pressed={course === 'all'} className={`pill ${course === 'all' ? 'pill-on' : ''}`} onClick={() => setPicked('all')}>
+            All
+          </button>
+          {courses.map((c) => (
+            <button key={c} type="button" aria-pressed={course === c} className={`pill ${tint(c)} ${course === c ? 'pill-on' : ''}`} onClick={() => setPicked(course === c ? 'all' : c)}>
+              <span className="dot" /> {c}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {!open && !done.length && <Empty title="No deadlines">Add one on Today, import a syllabus in Grades, or connect Brightspace in Settings.</Empty>}
+      {!open && done.length > 0 && <Empty title="You're all caught up" />}
+      <div className="grid gap-5">
         {GROUPS.map((g) => {
           const list = groups.get(g)!;
           if (!list.length) return null;
-          if (g === 'Done')
-            return (
-              <section key={g} className="mt-4">
-                <button type="button" className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500 hover:underline" onClick={() => setShowDone((s) => !s)}>
-                  {showDone ? '▾' : '▸'} Done ({list.length})
-                </button>
-                {showDone && <ul className="grid gap-1">{list.map((o) => <Row key={o.key} o={o} onOpen={onOpen} sourceName={sourceName} />)}</ul>}
-              </section>
-            );
           return (
-            <section key={g} className="mb-4">
-              <h3 className={`mb-1 text-xs font-semibold uppercase tracking-wide ${g === 'Overdue' ? 'text-red-600 dark:text-red-400' : 'text-slate-500'}`}>
-                {g} <span className="font-normal">({list.length})</span>
-              </h3>
-              <ul className="grid gap-1">
+            <section key={g}>
+              <h2 className={`section-title mb-1 ${g === 'Overdue' ? 'text-alert' : ''}`}>{g}</h2>
+              <ul>
                 {list.map((o) => (
-                  <Row key={o.key} o={o} onOpen={onOpen} sourceName={sourceName} overdue={g === 'Overdue'} />
+                  <ItemRow key={o.key} o={o} when={when(g, o)} late={g === 'Overdue'} extra={g === 'This week' && !o.allDay ? fmtTime(o.start) : g === 'Later' || g === 'Overdue' ? daysAway(o.start) : undefined} />
                 ))}
               </ul>
             </section>
           );
         })}
+        {done.length > 0 && (
+          <section>
+            <button type="button" className="section-title mb-1 flex items-center gap-1 hover:text-ink" aria-expanded={showDone} onClick={() => setShowDone((s) => !s)}>
+              <ChevronRight size={13} className={`transition-transform ${showDone ? 'rotate-90' : ''}`} /> Done in the last month ({done.length})
+            </button>
+            {showDone && (
+              <ul>
+                {done.map((o) => (
+                  <ItemRow key={o.key} o={o} when={fmtDay(o.start)} />
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
       </div>
     </div>
-  );
-}
-
-function Row({ o, onOpen, sourceName, overdue }: { o: Occurrence; onOpen: (o: Occurrence) => void; sourceName: Map<string, string>; overdue?: boolean }) {
-  const e = o.event;
-  return (
-    <li
-      className={`flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 hover:bg-slate-50 dark:hover:bg-slate-900 ${e.priority === 'High' && !e.done ? 'border-l-4 border-slate-200 border-l-red-500 dark:border-slate-800 dark:border-l-red-500' : 'border-slate-200 dark:border-slate-800'} ${e.done ? 'opacity-60' : ''}`}
-      onClick={() => onOpen(o)}
-    >
-      <input
-        type="checkbox"
-        className="h-4 w-4 shrink-0"
-        checked={!!e.done}
-        aria-label={e.done ? `Mark "${e.title}" not done` : `Mark "${e.title}" done`}
-        onClick={(ev) => ev.stopPropagation()}
-        onChange={(ev) => void window.api.setDone(e.id, ev.target.checked)}
-      />
-      <PriorityBadge priority={e.priority} reason={e.priorityReason} userSet={e.priorityUserSet} compact onCycle={(p) => window.api.setPriority(e.id, p)} />
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-x-2">
-          <span className={`font-medium ${e.done ? 'line-through' : ''}`}>{e.title}</span>
-          {e.course && <span className="course-tag">{e.course}</span>}
-          {e.sourceId && <span className="text-[11px] text-slate-400">from {sourceName.get(e.sourceId) ?? 'a connected calendar'}</span>}
-        </div>
-        <div className="text-xs text-slate-500 dark:text-slate-400">{fmtDue(o)}</div>
-      </div>
-      {!e.done && <span className={`shrink-0 text-xs font-medium ${overdue ? 'text-red-600 dark:text-red-400' : 'text-slate-500'}`}>{fmtCountdown(o)}</span>}
-    </li>
   );
 }

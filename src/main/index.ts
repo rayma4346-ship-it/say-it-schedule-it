@@ -11,6 +11,8 @@ import { createMainWindow, createQuickWindow, resizeQuickWindow, showQuickWindow
 import { iconPath, readRubric } from './paths';
 import { ChatSession } from '../core/chat';
 import { SyncService } from './syncService';
+import { ResearchSync } from './researchSync';
+import { ResearchStore, type ResearchFile } from '../core/researchStore';
 import { GradeStore, type GradesFile } from '../core/gradeStore';
 import { SyncEngine, type SyncSecrets } from '../core/syncEngine';
 import { googleConfig } from '../core/buildConfig';
@@ -68,6 +70,8 @@ if (!app.requestSingleInstanceLock()) {
     const notionToken = new SecretStore(dir, 'notion-token.enc', 'NOTION_TOKEN');
     const gradesFile = path.join(dir, 'grades.json');
     const grades = new GradeStore(readJson<GradesFile | null>(gradesFile, null).value, (json) => atomicWrite(gradesFile, json));
+    const researchFile = path.join(dir, 'research.json');
+    const research = new ResearchStore(readJson<ResearchFile | null>(researchFile, null).value, (json) => atomicWrite(researchFile, json));
     // Google sign-in token + sync password, encrypted with the OS key store like the API key.
     const syncVault = new SecretStore(dir, 'sync-secrets.enc', null);
     const devVault = new Map<string, string>(); // development only, when the OS has no keyring
@@ -95,6 +99,7 @@ if (!app.requestSingleInstanceLock()) {
     let syncEngine = new SyncEngine({
       events: store,
       grades,
+      research,
       secrets: syncSecrets,
       google: () => googleConfig(settings.get()),
       onStatus: (s) => broadcast('sync:status', s),
@@ -109,8 +114,14 @@ if (!app.requestSingleInstanceLock()) {
     const sync = new SyncService(store, settings, notionToken, {
       apiKey: () => secrets.get(),
       rubric: readRubric,
+      courses: () => grades.list(),
       onChanged: () => broadcast('settings:changed', publicSettings(ipcCtx)),
       onNotificationClick: () => showMain(),
+    });
+
+    const researchSync = new ResearchSync(research, settings, {
+      queryNotion: (id) => sync.queryNotion(id),
+      onChanged: () => broadcast('settings:changed', publicSettings(ipcCtx)),
     });
 
     // The renderer never needs device permissions (camera, geolocation, ...). Notifications come from the main process.
@@ -149,12 +160,14 @@ if (!app.requestSingleInstanceLock()) {
       chat,
       sync,
       grades,
+      research,
+      researchSync,
       get syncEngine() {
         return syncEngine;
       },
       restartSync: () => {
         syncEngine.stop();
-        syncEngine = new SyncEngine({ events: store, grades, secrets: syncSecrets, google: () => googleConfig(settings.get()), onStatus: (s) => broadcast('sync:status', s) });
+        syncEngine = new SyncEngine({ events: store, grades, research, secrets: syncSecrets, google: () => googleConfig(settings.get()), onStatus: (s) => broadcast('sync:status', s) });
         void syncEngine.start();
       },
       mainWindow: () => mainWindow,
@@ -171,10 +184,12 @@ if (!app.requestSingleInstanceLock()) {
     };
     registerIpc(ipcCtx);
     sync.start();
+    researchSync.start();
     void syncEngine.start();
 
     store.onChange((snap) => broadcast('events:changed', snap));
     grades.onChange((snap) => broadcast('grades:changed', snap));
+    research.onChange((snap) => broadcast('research:changed', snap));
 
     // Tray
     const trayImg = nativeImage.createFromPath(iconPath(process.platform === 'win32' ? 'icon.ico' : 'tray.png'));
@@ -217,6 +232,7 @@ if (!app.requestSingleInstanceLock()) {
       quitting = true;
       reminders.stop();
       sync.stop();
+      researchSync.stop();
       chat.stop();
       syncEngine.stop();
     });

@@ -51,3 +51,8 @@ export async function fileToAttachment(file: File): Promise<Attachment> {
 }
 
 export const ACCEPT = 'image/png,image/jpeg,image/gif,image/webp,application/pdf,.pdf';
+
+/** A file shared from another phone app (base64) back into a normal File, so it goes through the same checks. */
+export function sharedToFile(f: { name: string; type: string; data: string }): File {
+  return new File([Uint8Array.from(atob(f.data), (c) => c.charCodeAt(0))], f.name, { type: f.type });
+}

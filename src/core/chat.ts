@@ -1,7 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { DateTime } from 'luxon';
 import { platform } from './platform';
-import { CHAT_TOOLS, ListEventsInput, ProposeChangesInput, ProposeNewEventsInput } from '../shared/chatTools';
+import { CHAT_TOOLS, FindFreeTimeInput, ListEventsInput, ProposeChangesInput, ProposeNewEventsInput } from '../shared/chatTools';
 import { buildChatSystemPrompt } from '../shared/prompt';
 import { normalizeAiEvent } from '../shared/normalize';
 import { expandAll, describeRRule } from '../shared/recurrence';
@@ -9,6 +9,8 @@ import { formTimesToStartEnd, startEndToFormTimes } from '../shared/normalize';
 import { isValidDate, parseTime } from '../shared/dates';
 import { kindOf, type Attachment, type CalEvent, type CalendarSource, type ChatEvent, type ChatProposal, type Course } from '../shared/types';
 import { computeCourse, courseLabel } from '../shared/grades';
+import { worthOf } from '../shared/worth';
+import { freeSlots } from '../shared/freeTime';
 import { attachmentBlocks, client, describeError } from './ai';
 import { CHAT_MODEL } from './config';
 
@@ -166,26 +168,44 @@ export class ChatSession {
       const occ = expandAll(this.deps.events(), from.toJSDate(), to.toJSDate(), tz)
         .sort((a, b) => (a.allDay ? a.start : DateTime.fromISO(a.start).setZone(tz).toISODate()!).localeCompare(b.allDay ? b.start : DateTime.fromISO(b.start).setZone(tz).toISODate()!) || a.start.localeCompare(b.start))
         .slice(0, 300);
+      const courses = this.deps.courses();
       return ok({
         count: occ.length,
         events: occ.map((o) => {
           const f = startEndToFormTimes(o, tz);
+          const worth = worthOf(o.event, courses);
           return {
             id: o.eventId,
             kind: kindOf(o.event),
-            ...(kindOf(o.event) === 'deadline' ? { done: !!o.event.done } : {}),
+            ...(kindOf(o.event) === 'deadline' ? { done: o.done } : {}),
             title: o.event.title,
             ...(o.event.course ? { course: o.event.course } : {}),
             date: f.date,
             ...(o.allDay ? { all_day: true, last_day: f.endDate } : { start_time: f.startTime, end_time: f.endTime, ...(f.endDate !== f.date ? { end_date: f.endDate } : {}) }),
             priority: o.event.priority,
             priority_user_set: o.event.priorityUserSet,
+            ...(worth ? { counts_toward: worth.category.name, ...(worth.percent !== null ? { worth_percent: Math.round(worth.percent * 10) / 10 } : { category_percent: worth.category.weight }) } : {}),
             ...(o.event.location ? { location: o.event.location } : {}),
             ...(o.event.rrule ? { repeats: describeRRule(o.event.rrule) } : {}),
             ...(o.event.sourceId ? { from: sourceNames.get(o.event.sourceId) ?? 'a connected calendar' } : {}),
           };
         }),
       });
+    }
+
+    if (name === 'find_free_time') {
+      const p = FindFreeTimeInput.safeParse(tu.input);
+      const hhmm = (s: string) => parseTime(s) !== null && /^\d{2}:\d{2}$/.test(s);
+      if (!p.success || !isValidDate(p.data.start_date) || !isValidDate(p.data.end_date) || !hhmm(p.data.day_start) || !hhmm(p.data.day_end)) return err('Expected {start_date, end_date} as YYYY-MM-DD, {day_start, day_end} as HH:mm and min_minutes.');
+      emit({ type: 'tool', label: 'Finding free time' });
+      const now = DateTime.now().setZone(tz);
+      let from = DateTime.fromISO(p.data.start_date, { zone: tz }).startOf('day');
+      // Nothing in the past: today only counts from the next quarter hour.
+      if (from < now) from = now.plus({ minutes: 15 - (now.minute % 15) }).startOf('minute');
+      let to = DateTime.fromISO(p.data.end_date, { zone: tz }).endOf('day');
+      if (to.diff(from, 'days').days > 31) to = from.plus({ days: 31 });
+      const slots = freeSlots(this.deps.events(), from, to, { dayStart: p.data.day_start, dayEnd: p.data.day_end, minMinutes: Math.max(15, p.data.min_minutes) });
+      return ok({ count: slots.length, free: slots.slice(0, 200) });
     }
 
     if (name === 'get_grades') {
@@ -287,7 +307,7 @@ export class ChatSession {
       return ok({ status: 'shown to the user for approval; not applied yet', problems });
     }
 
-    return err(`Unknown tool "${tu.name}". Available: list_events, get_grades, propose_new_events, propose_event_changes.`);
+    return err(`Unknown tool "${tu.name}". Available: list_events, find_free_time, get_grades, propose_new_events, propose_event_changes.`);
   }
 }
 

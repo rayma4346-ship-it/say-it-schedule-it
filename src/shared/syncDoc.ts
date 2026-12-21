@@ -1,4 +1,5 @@
 import type { CalEvent, Course } from './types';
+import type { Outreach } from './research';
 
 /**
  * Everything that syncs between devices, as one document.
@@ -11,12 +12,14 @@ export interface SyncDoc {
   eventTombstones: Record<string, string>;
   courses: Record<string, Course>;
   courseTombstones: Record<string, string>;
+  outreach: Record<string, Outreach>;
+  outreachTombstones: Record<string, string>;
   /** Synced calendar items the user deleted (so Brightspace/Notion don't bring them back). */
   dismissed: string[];
 }
 
 export function emptyDoc(): SyncDoc {
-  return { version: 1, events: {}, eventTombstones: {}, courses: {}, courseTombstones: {}, dismissed: [] };
+  return { version: 1, events: {}, eventTombstones: {}, courses: {}, courseTombstones: {}, outreach: {}, outreachTombstones: {}, dismissed: [] };
 }
 
 const TOMBSTONE_DAYS = 120;
@@ -49,12 +52,15 @@ function mergeMaps<T extends { updatedAt: string }>(
 export function mergeDocs(a: SyncDoc, b: SyncDoc, now: Date = new Date()): SyncDoc {
   const ev = mergeMaps(a.events, a.eventTombstones, b.events, b.eventTombstones, now);
   const co = mergeMaps(a.courses, a.courseTombstones, b.courses, b.courseTombstones, now);
+  const re = mergeMaps(a.outreach, a.outreachTombstones, b.outreach, b.outreachTombstones, now);
   return {
     version: 1,
     events: ev.items,
     eventTombstones: ev.dead,
     courses: co.items,
     courseTombstones: co.dead,
+    outreach: re.items,
+    outreachTombstones: re.dead,
     dismissed: [...new Set([...a.dismissed, ...b.dismissed])].sort(),
   };
 }

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SyncEngine, type SyncSecrets, type SyncStatus } from '../src/core/syncEngine';
 import { EventStore } from '../src/core/store';
 import { GradeStore } from '../src/core/gradeStore';
+import { ResearchStore } from '../src/core/researchStore';
 import { ev } from './helpers';
 
 /** A tiny fake of the Google endpoints the engine uses, shared by two "devices". */
@@ -66,9 +67,10 @@ function device(name: string) {
   const s: SyncSecrets = { get: async (k) => secrets.get(k) ?? null, set: async (k, v) => void (v === null ? secrets.delete(k) : secrets.set(k, v)) };
   const events = new EventStore(null, () => undefined);
   const grades = new GradeStore(null, () => undefined);
+  const research = new ResearchStore(null, () => undefined);
   const statuses: SyncStatus[] = [];
-  const engine = new SyncEngine({ events, grades, secrets: s, google: () => ({ clientId: 'cid', clientSecret: 'secret' }), onStatus: (x) => statuses.push(x), endpoints });
-  return { name, events, grades, engine, statuses, last: () => statuses.at(-1)! };
+  const engine = new SyncEngine({ events, grades, research, secrets: s, google: () => ({ clientId: 'cid', clientSecret: 'secret' }), onStatus: (x) => statuses.push(x), endpoints });
+  return { name, events, grades, research, engine, statuses, last: () => statuses.at(-1)! };
 }
 
 describe('SyncEngine with a fake Google Drive', () => {
@@ -158,6 +160,7 @@ describe('sign-in address fallback', () => {
       const eng = new SyncEngine({
         events: { exportSync: () => ({ events: [], tombstones: {}, dismissed: [] }), importSync: () => undefined } as never,
         grades: { exportSync: () => ({ courses: [], tombstones: {} }), importSync: () => undefined } as never,
+        research: { exportSync: () => ({ people: {}, tombstones: {} }), importSync: () => undefined } as never,
         secrets: { get: async () => null, set: async () => undefined },
         google: () => ({ clientId: 'id', clientSecret: 's' }),
         onStatus: (st) => statuses.push(st.state),
@@ -192,6 +195,7 @@ describe('sign-in while the app is in the background', () => {
       const eng = new SyncEngine({
         events: new EventStore(null, () => undefined),
         grades: new GradeStore(null, () => undefined),
+        research: new ResearchStore(null, () => undefined),
         secrets: { get: async () => null, set: async () => undefined },
         google: () => ({ clientId: 'id', clientSecret: 's' }),
         onStatus: (st) => states.push({ ...st }),
@@ -210,5 +214,74 @@ describe('sign-in while the app is in the background', () => {
     } finally {
       globalThis.fetch = realFetch;
     }
+  });
+});
+
+describe('sync robustness', () => {
+  let g: ReturnType<typeof fakeGoogle>;
+  beforeEach(() => {
+    g = fakeGoogle();
+    vi.stubGlobal('fetch', g.fetchImpl);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('keeps an edit made while a sync is talking to Google', async () => {
+    const pc = device('pc');
+    pc.events.addDrafts([{ ...ev({ id: 'a', title: 'From PC' }), sourceText: '' }]);
+    await pc.engine.connect();
+    await pc.engine.setPassword('hunter22');
+    g.resetPolls();
+    const phone = device('phone');
+    await phone.engine.connect();
+    let added = false;
+    vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
+      if (!added && String(input).includes('alt=media')) {
+        added = true;
+        setTimeout(() => phone.events.addDrafts([{ ...ev({ id: 'b', title: 'Typed mid-sync' }), sourceText: '' }]), 0);
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      const res = await g.fetchImpl(input, init);
+      return res;
+    });
+    // The edit lands after the local copy was taken, before the merged copy is applied.
+    const orig = phone.engine as unknown as { localDoc: () => unknown };
+    const real = orig.localDoc.bind(phone.engine);
+    let first = true;
+    orig.localDoc = () => {
+      const d = structuredClone(real());
+      if (first) {
+        first = false;
+        phone.events.addDrafts([{ ...ev({ id: 'c', title: 'Typed during upload' }), sourceText: '' }]);
+      }
+      return d;
+    };
+    await phone.engine.setPassword('hunter22');
+    expect(phone.last().state).toBe('ok');
+    expect(phone.events.list().map((e) => e.title).sort()).toEqual(['From PC', 'Typed during upload', 'Typed mid-sync']);
+    pc.engine.stop();
+    phone.engine.stop();
+  });
+
+  it('says so when Google signs the device out, and reconnecting resumes', async () => {
+    const d = device('pc');
+    await d.engine.connect();
+    await d.engine.setPassword('hunter22');
+    expect(d.last().state).toBe('ok');
+    (d.engine as unknown as { access: null }).access = null;
+    vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) =>
+      String(input).endsWith('/token') ? new Response(JSON.stringify({ error: 'invalid_grant' }), { status: 400 }) : g.fetchImpl(input, init),
+    );
+    await d.engine.syncNow();
+    expect(d.last().state).toBe('expired');
+    await d.engine.syncNow();
+    expect(d.last().state).toBe('expired');
+    vi.stubGlobal('fetch', g.fetchImpl);
+    g.resetPolls();
+    await d.engine.connect();
+    await d.engine.syncNow();
+    expect(d.last().state).toBe('ok');
+    await d.engine.disconnect();
+    await d.engine.syncNow();
+    expect(d.last().state).toBe('off');
   });
 });

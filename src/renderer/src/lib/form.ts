@@ -8,6 +8,8 @@ export const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
 export interface FormState {
   kind: ItemKind;
   course: string;
+  /** '' = worked out from the title, 'none' = doesn't count, or a category id. */
+  gradeCategoryId: string;
   done: boolean;
   title: string;
   allDay: boolean;
@@ -25,7 +27,7 @@ export interface FormState {
   rrule: string | null;
 }
 
-export function toForm(e: Pick<CalEvent, 'title' | 'allDay' | 'start' | 'end' | 'timeZone' | 'location' | 'notes' | 'priority' | 'priorityReason' | 'priorityUserSet' | 'rrule' | 'kind' | 'course' | 'done' | 'source'>): FormState {
+export function toForm(e: Pick<CalEvent, 'title' | 'allDay' | 'start' | 'end' | 'timeZone' | 'location' | 'notes' | 'priority' | 'priorityReason' | 'priorityUserSet' | 'rrule' | 'kind' | 'course' | 'done' | 'source' | 'gradeCategoryId'>): FormState {
   const t = startEndToFormTimes(e, e.timeZone || TZ);
   const kind = kindOf(e);
   // A deadline with no length: give the form a sensible end so switching to Event works.
@@ -33,6 +35,7 @@ export function toForm(e: Pick<CalEvent, 'title' | 'allDay' | 'start' | 'end' | 
   return {
     kind,
     course: e.course ?? '',
+    gradeCategoryId: e.gradeCategoryId ?? '',
     done: !!e.done,
     title: e.title,
     ...t,
@@ -70,8 +73,9 @@ export function applyForm<T extends CalEvent | DraftEvent>(base: T, f: FormState
     rrule,
     exdates: rrule === base.rrule ? base.exdates : [],
     kind: f.kind,
-    done: f.kind === 'deadline' ? f.done : undefined,
+    done: f.kind === 'deadline' ? f.done && !rrule : undefined,
     course: f.course.trim() || undefined,
+    gradeCategoryId: f.gradeCategoryId || undefined,
   };
 }
 
